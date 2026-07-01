@@ -42,6 +42,7 @@ constexpr std::uint32_t kDiyFeatureBlacklist[] = {
     0x70030C, // BGM（由关卡初始属性和整体特性矩阵单独处理）
     0x70032C, // 修改出怪权重（由出怪权重矩阵单独处理）
     0x70035C, // 马上出怪（由关卡初始属性单独处理）
+    0x700450, // 设置波长开关（仅用于决定是否读取开局波长）
     0x700454, // 开局波长（由关卡初始属性和整体特性矩阵单独处理）
     0x7004A4, // 修改出怪级别（由出怪级别矩阵单独处理）
     0x7002C0  // 卡槽数量（由卡槽控制矩阵单独处理）
@@ -663,6 +664,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     constexpr std::size_t difficultyOffset = 0x500 + (0x7002D0 - 0x700000);
     constexpr std::size_t instantSpawnOffset = 0x500 + (0x70035C - 0x700000);
     constexpr std::size_t infiniteSunOffset = 0x500 + (0x70023C - 0x700000);
+    constexpr std::size_t waveLengthEnabledOffset = 0x500 + (0x700450 - 0x700000);
     constexpr std::size_t waveLengthOffset = 0x500 + (0x700454 - 0x700000);
     constexpr std::size_t eliteOffOffset = 0x500 + (0x700A70 - 0x700000);
     constexpr std::size_t noCarOffset = 0x500 + (0x700260 - 0x700000);
@@ -677,7 +679,9 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     const std::uint32_t initialSun = ReadDword(data, 0xEA);
     const std::uint32_t bgm = ReadDword(data, bgmOffset);
     const std::uint32_t difficulty = ReadDword(data, difficultyOffset);
-    const std::uint32_t waveLength = ReadDword(data, waveLengthOffset);
+    const bool waveLengthEnabled = ReadDword(data, waveLengthEnabledOffset) == 1;
+    const std::uint32_t waveLength =
+        waveLengthEnabled ? ReadDword(data, waveLengthOffset) : 0;
     const bool instantSpawn = ReadDword(data, instantSpawnOffset) == 1;
     const bool infiniteSun = ReadDword(data, infiniteSunOffset) == 1;
     const bool eliteOff = ReadDword(data, eliteOffOffset) == 1;
