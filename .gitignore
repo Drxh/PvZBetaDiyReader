@@ -1,0 +1,14 @@
+/TestDiy/
+/config.ini
+/Output.txt
+*.o
+/*.txt.tmp
+/*.bak
+/*.log
+/*.o
+/*.obj
+/.vs/
+/.vscode/
+/pvzassistanttmp/
+Thumbs.db
+desktop.ini
