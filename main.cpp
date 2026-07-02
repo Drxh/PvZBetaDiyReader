@@ -1344,16 +1344,33 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                    << L"  // " << kZombieShortNames[zombieId] << L"\r\n";
         }
 
+        const bool useBytePlantData = !placedPlants.empty() && std::all_of(
+            placedPlants.begin(), placedPlants.end(), [](const PlacedPlant& plant) {
+                return plant.row <= 0xFF && plant.column <= 0xFF;
+            });
+        const bool useByteZombieData = !placedZombies.empty() && std::all_of(
+            placedZombies.begin(), placedZombies.end(), [](const PlacedZombie& zombie) {
+                const std::int32_t column = std::max<std::int32_t>(0,
+                    static_cast<std::int32_t>((zombie.x - 10.0f) / 80.0f));
+                return zombie.row <= 0xFF && column <= 0xFF;
+            });
+        const bool hasInitLevelCall =
+            modifiedRowSpawnTypeCount != 0 || !placedPlants.empty() || !placedZombies.empty();
+
+        if (hasInitLevelCall) {
+            output << L"\r\n// 关卡初始化Call\r\n";
+            output << L"InitLevelCall:\r\n";
+            output << L"pushad\r\n";
+        }
+
         if (modifiedRowSpawnTypeCount != 0) {
-            output << L"\r\n// 设置每行出怪类型：主动读取关卡对象指针并检查两层空指针\r\n";
-            output << L"SetRowSpawnTypeCall:\r\n";
-            output << L"push eax\r\n";
+            output << L"// 设置每行出怪类型：主动读取关卡对象指针并检查两层空指针\r\n";
             output << L"mov eax,[006A9EC0]\r\n";
             output << L"test eax,eax\r\n";
-            output << L"je short SetRowSpawnTypeRestore\r\n";
+            output << L"je short InitLevelRowSpawnTypeDone\r\n";
             output << L"mov eax,[eax+768]\r\n";
             output << L"test eax,eax\r\n";
-            output << L"je short SetRowSpawnTypeRestore\r\n";
+            output << L"je short InitLevelRowSpawnTypeDone\r\n";
             for (std::size_t row = 0; row < rowSpawnTypes.size(); ++row) {
                 const std::uint8_t fileType = rowSpawnTypes[row];
                 if (fileType == 0 || fileType > 3) {
@@ -1372,29 +1389,15 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                 }
                 output << L"\r\n";
             }
-            output << L"SetRowSpawnTypeRestore:\r\n";
-            output << L"pop eax\r\n";
-            output << L"ret\r\n";
+            output << L"InitLevelRowSpawnTypeDone:\r\n";
         }
 
-        // 放置 Call 位于开发者文本尾部；每条记录使用三个字节，减少注入空间。
         if (!placedPlants.empty()) {
-            const bool useBytePlantData = std::all_of(
-                placedPlants.begin(), placedPlants.end(), [](const PlacedPlant& plant) {
-                    return plant.row <= 0xFF && plant.column <= 0xFF;
-                });
-            output << L"\r\n// 开局种植植物：共用一个植物 Call 循环\r\n";
-            output << L"PlantCall:\r\n";
-            output << L"pushad\r\n";
+            output << L"// 开局种植植物：共用一个植物 Call 循环\r\n";
             output << L"mov esi,PlantCallData\r\n";
             output << L"PlantCallLoop:\r\n";
-            if (useBytePlantData) {
-                output << L"cmp esi,PlantCallDataEnd\r\n";
-                output << L"jae short PlantCallDone\r\n";
-            } else {
-                output << L"cmp esi,PlantCallDataEnd\r\n";
-                output << L"jae short PlantCallDone\r\n";
-            }
+            output << L"cmp esi,PlantCallDataEnd\r\n";
+            output << L"jae short PlantCallDone\r\n";
             if (useBytePlantData) {
                 output << L"movzx eax,byte ptr [esi] //植物ID\r\n";
                 output << L"push eax\r\n";
@@ -1412,8 +1415,48 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             output << (useBytePlantData ? L"add esi,03\r\n" : L"add esi,09\r\n");
             output << L"jmp short PlantCallLoop\r\n";
             output << L"PlantCallDone:\r\n";
+        }
+
+        if (!placedZombies.empty()) {
+            output << L"// 开局放置僵尸：共用一个僵尸 Call 循环\r\n";
+            output << L"mov esi,ZombieCallData\r\n";
+            output << L"ZombieCallLoop:\r\n";
+            output << L"cmp esi,ZombieCallDataEnd\r\n";
+            output << L"jae short ZombieCallDone\r\n";
+            output << L"mov ecx,[006A9EC0]\r\n";
+            output << L"test ecx,ecx\r\n";
+            output << L"je short ZombieCallDone\r\n";
+            output << L"mov ecx,[ecx+768]\r\n";
+            output << L"test ecx,ecx\r\n";
+            output << L"je short ZombieCallDone\r\n";
+            output << L"mov ecx,[ecx+160]\r\n";
+            output << L"test ecx,ecx\r\n";
+            output << L"je short ZombieCallDone\r\n";
+            if (useByteZombieData) {
+                output << L"movzx eax,byte ptr [esi+1] //行\r\n";
+                output << L"movzx edx,byte ptr [esi+2] //列\r\n";
+                output << L"push edx\r\n";
+                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
+                output << L"push edx\r\n";
+            } else {
+                output << L"mov eax,[esi+1] //行\r\n";
+                output << L"push dword ptr [esi+5] //列\r\n";
+                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
+                output << L"push edx\r\n";
+            }
+            output << L"call 0042A0F0\r\n";
+            output << (useByteZombieData ? L"add esi,03\r\n" : L"add esi,09\r\n");
+            output << L"jmp short ZombieCallLoop\r\n";
+            output << L"ZombieCallDone:\r\n";
+        }
+
+        if (hasInitLevelCall) {
             output << L"popad\r\n";
             output << L"ret\r\n";
+        }
+
+        // 数据表统一放在 InitLevelCall 的 ret 后，避免正常执行流进入数据。
+        if (!placedPlants.empty()) {
             output << L"PlantCallData:\r\n";
             for (const auto& plant : placedPlants) {
                 const wchar_t* knownName = FindPlantName(plant.id);
@@ -1434,45 +1477,6 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
 
         if (!placedZombies.empty()) {
-            const bool useByteZombieData = std::all_of(
-                placedZombies.begin(), placedZombies.end(), [](const PlacedZombie& zombie) {
-                    const std::int32_t column = std::max<std::int32_t>(0,
-                        static_cast<std::int32_t>((zombie.x - 10.0f) / 80.0f));
-                    return zombie.row <= 0xFF && column <= 0xFF;
-                });
-            output << L"\r\n// 开局放置僵尸：共用一个僵尸 Call 循环\r\n";
-            output << L"ZombieCall:\r\n";
-            output << L"pushad\r\n";
-            output << L"mov esi,ZombieCallData\r\n";
-            output << L"ZombieCallLoop:\r\n";
-            if (useByteZombieData) {
-                output << L"cmp esi,ZombieCallDataEnd\r\n";
-                output << L"jae short ZombieCallDone\r\n";
-            } else {
-                output << L"cmp esi,ZombieCallDataEnd\r\n";
-                output << L"jae short ZombieCallDone\r\n";
-            }
-            output << L"mov ecx,[006A9EC0]\r\n";
-            output << L"mov ecx,[ecx+768]\r\n";
-            output << L"mov ecx,[ecx+160]\r\n";
-            if (useByteZombieData) {
-                output << L"movzx eax,byte ptr [esi+1] //行\r\n";
-                output << L"movzx edx,byte ptr [esi+2] //列\r\n";
-                output << L"push edx\r\n";
-                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
-                output << L"push edx\r\n";
-            } else {
-                output << L"mov eax,[esi+1] //行\r\n";
-                output << L"push dword ptr [esi+5] //列\r\n";
-                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
-                output << L"push edx\r\n";
-            }
-            output << L"call 0042A0F0\r\n";
-            output << (useByteZombieData ? L"add esi,03\r\n" : L"add esi,09\r\n");
-            output << L"jmp short ZombieCallLoop\r\n";
-            output << L"ZombieCallDone:\r\n";
-            output << L"popad\r\n";
-            output << L"ret\r\n";
             output << L"ZombieCallData:\r\n";
             for (const auto& zombie : placedZombies) {
                 const std::int32_t column = std::max<std::int32_t>(0,

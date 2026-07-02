@@ -1,5 +1,5 @@
 param(
-    [string]$Message = "fix(WaveLength): 仅在波长开关启用时读取波长"
+    [string]$Message = "refactor(InitLevelCall): 整合关卡初始化代码入口"
 )
 
 $ErrorActionPreference = "Stop"
