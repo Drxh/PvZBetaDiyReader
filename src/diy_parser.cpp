@@ -276,6 +276,15 @@ struct PlacedZombie {
     std::uint32_t reserved;
 };
 
+struct FieldObjectRecord {
+    std::uint8_t row;
+    std::uint8_t column;
+    std::uint8_t contentType;
+    std::uint8_t style;
+    std::uint32_t objectType;
+    std::uint32_t value;
+};
+
 // 读取 0x836000–0x836EFF 对应的文件 0x2500 段，每项0x14字节，以 FFFFFFFF 结束。
 std::vector<PlacedPlant> ReadPlacedPlants(const std::vector<std::uint8_t>& data) {
     constexpr std::size_t baseOffset = 0x2500;
@@ -326,6 +335,35 @@ std::vector<PlacedZombie> ReadPlacedZombies(const std::vector<std::uint8_t>& dat
         zombies.push_back({id, row, xBits, ReadFloat(data, offset + 8), extra, reserved});
     }
     return zombies;
+}
+
+// 读取 0x837000–0x837FFF 对应的文件 0x3500 段，每项 0x0C 字节。
+std::vector<FieldObjectRecord> ReadFieldObjects(const std::vector<std::uint8_t>& data) {
+    constexpr std::size_t baseOffset = 0x3500;
+    constexpr std::size_t endOffset = 0x4500;
+    constexpr std::size_t recordSize = 0x0C;
+    std::vector<FieldObjectRecord> objects;
+    for (std::size_t offset = baseOffset;
+         offset + recordSize <= data.size() && offset < endOffset;
+         offset += recordSize) {
+        if (ReadDword(data, offset) == 0xFFFFFFFF) {
+            break;
+        }
+        FieldObjectRecord object{
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+            ReadDword(data, offset + 4),
+            ReadDword(data, offset + 8)
+        };
+        if (object.row == 0 && object.column == 0 && object.contentType == 0 &&
+            object.style == 0 && object.objectType == 0 && object.value == 0) {
+            break;
+        }
+        objects.push_back(object);
+    }
+    return objects;
 }
 
 // 将 FLOAT X坐标输出为紧凑文本；整数坐标不显示无意义的小数部分。
@@ -402,6 +440,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     const std::wstring startLevelMessage = DecodeGbk(startLevelMessageBytes);
     auto placedPlants = ReadPlacedPlants(data);
     auto placedZombies = ReadPlacedZombies(data);
+    auto fieldObjects = ReadFieldObjects(data);
     std::stable_sort(
         placedPlants.begin(), placedPlants.end(),
         [](const PlacedPlant& left, const PlacedPlant& right) {
@@ -415,6 +454,16 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             if (left.row != right.row) return left.row < right.row;
             if (left.x != right.x) return left.x < right.x;
             return left.id < right.id;
+        });
+    std::stable_sort(
+        fieldObjects.begin(), fieldObjects.end(),
+        [](const FieldObjectRecord& left, const FieldObjectRecord& right) {
+            if (left.row != right.row) return left.row < right.row;
+            if (left.column != right.column) return left.column < right.column;
+            if (left.objectType != right.objectType) return left.objectType < right.objectType;
+            if (left.contentType != right.contentType) return left.contentType < right.contentType;
+            if (left.style != right.style) return left.style < right.style;
+            return left.value < right.value;
         });
 
     // 读取关卡级别的基础属性和由专用矩阵接管的整体功能开关。
@@ -784,6 +833,71 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
     }
 
+    if (!fieldObjects.empty()) {
+        const auto fieldObjectDescription = [](const FieldObjectRecord& object) {
+            if (object.objectType == 7) {
+                constexpr const wchar_t* vaseStyles[] = {
+                    L"未知罐", L"未知罐", L"未知罐", L"普通罐", L"植物罐", L"僵尸罐"
+                };
+                const std::wstring styleName = object.style < std::size(vaseStyles)
+                    ? vaseStyles[object.style]
+                    : (L"未知罐样式" + NumberText(object.style));
+                std::wstring content;
+                if (object.contentType == 0) {
+                    content = L"空";
+                } else if (object.contentType == 1) {
+                    const wchar_t* name = FindPlantName(object.value);
+                    content = L"植物：" + (name != nullptr
+                        ? FirstAliasName(name)
+                        : (L"未知植物ID " + NumberText(object.value)));
+                } else if (object.contentType == 2) {
+                    content = L"僵尸：" + (object.value < std::size(kZombiePlacementNames)
+                        ? std::wstring(kZombiePlacementNames[object.value])
+                        : (L"未知僵尸ID " + NumberText(object.value)));
+                } else if (object.contentType == 3) {
+                    content = L"阳光：" + NumberText(object.value);
+                } else {
+                    content = L"未知内容类型 " + NumberText(object.contentType) +
+                              L"，值 " + NumberText(object.value);
+                }
+                return styleName + L"（" + content + L"）";
+            }
+            switch (object.objectType) {
+                case 1: return std::wstring(L"墓碑");
+                case 2: return std::wstring(L"弹坑");
+                case 3: return std::wstring(L"扶梯");
+                case 4: return std::wstring(L"禁止种植区（禁区）");
+                case 5: return std::wstring(L"钉耙");
+                case 8: return std::wstring(L"蓝色传送门");
+                case 9: return std::wstring(L"黑色传送门");
+                case 13: return std::wstring(L"向上箭头");
+                case 14: return std::wstring(L"向下箭头");
+                case 15: return std::wstring(L"向左箭头");
+                case 16: return std::wstring(L"向右箭头");
+                default:
+                    return L"未知场地物品类型 " + NumberText(object.objectType);
+            }
+        };
+        output << L"\r\n开局布置的罐子和场地物品:\r\n";
+        for (std::size_t index = 0; index < fieldObjects.size();) {
+            const auto& object = fieldObjects[index];
+            std::size_t end = index + 1;
+            while (end < fieldObjects.size() &&
+                   fieldObjects[end].row == object.row &&
+                   fieldObjects[end].column == object.column &&
+                   fieldObjects[end].contentType == object.contentType &&
+                   fieldObjects[end].style == object.style &&
+                   fieldObjects[end].objectType == object.objectType &&
+                   fieldObjects[end].value == object.value) {
+                ++end;
+            }
+            output << static_cast<std::uint32_t>(object.row) + 1 << L"行"
+                   << static_cast<std::uint32_t>(object.column) + 1 << L"列 "
+                   << fieldObjectDescription(object) << L" * " << end - index << L"\r\n";
+            index = end;
+        }
+    }
+
     output << L"\r\n";
     if (!fixedCardMode && !conveyorMode) {
         output << L"卡牌配置（卡槽数量：" << slotCount << L"，自选卡模式）\r\n";
@@ -1103,8 +1217,16 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                     static_cast<std::int32_t>((zombie.x - 10.0f) / 80.0f));
                 return zombie.row <= 0xFF && column <= 0xFF;
             });
+        const auto hasFieldObjectType = [&fieldObjects](std::uint32_t type) {
+            return std::any_of(
+                fieldObjects.begin(), fieldObjects.end(),
+                [type](const FieldObjectRecord& object) {
+                    return object.objectType == type;
+                });
+        };
         const bool hasInitLevelCall =
-            modifiedRowSpawnTypeCount != 0 || !placedPlants.empty() || !placedZombies.empty();
+            modifiedRowSpawnTypeCount != 0 || !fieldObjects.empty() ||
+            !placedPlants.empty() || !placedZombies.empty();
 
         if (hasInitLevelCall) {
             output << L"\r\n// 关卡初始化Call\r\n";
@@ -1141,62 +1263,325 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             output << L"InitLevelRowSpawnTypeDone:\r\n";
         }
 
-        if (!placedPlants.empty()) {
-            output << L"// 开局种植植物：共用一个植物 Call 循环\r\n";
-            output << L"mov esi,PlantCallData\r\n";
-            output << L"PlantCallLoop:\r\n";
-            output << L"cmp esi,PlantCallDataEnd\r\n";
-            output << L"jae short PlantCallDone\r\n";
-            if (useBytePlantData) {
-                output << L"movzx eax,byte ptr [esi] //植物ID\r\n";
-                output << L"push eax\r\n";
-                output << L"movzx eax,byte ptr [esi+1] //行\r\n";
-                output << L"push eax\r\n";
-                output << L"movzx eax,byte ptr [esi+2] //列\r\n";
-                output << L"push eax\r\n";
+        if (!fieldObjects.empty()) {
+            if (fieldObjects.size() == 1) {
+                const auto& object = fieldObjects.front();
+                const std::uint32_t row = object.row;
+                const std::uint32_t column = object.column;
+                output << L"// 开局布置单个场地物品：直接调用\r\n";
+                if (object.objectType >= 13 && object.objectType <= 16) {
+                    constexpr const wchar_t* arrowNames[] = {
+                        L"向上箭头", L"向下箭头", L"向左箭头", L"向右箭头"
+                    };
+                    output << L"//此处应该生成"
+                           << arrowNames[object.objectType - 13]
+                           << L" --- 预留代码\r\n";
+                } else {
+                    output << L"pushad\r\n";
+                    switch (object.objectType) {
+                        case 1:
+                            output << L"// 生成墓碑\r\n";
+                            output << L"push #" << row << L"\r\n";
+                            output << L"push #" << column << L"\r\n";
+                            output << L"call 0082C3CB\r\n";
+                            break;
+                        case 2:
+                            output << L"// 生成弹坑\r\n";
+                            output << L"push #" << row << L"\r\n";
+                            output << L"push #" << column << L"\r\n";
+                            output << L"push #" << object.value << L"\r\n";
+                            output << L"call 0082C3A3\r\n";
+                            break;
+                        case 3:
+                            output << L"// 生成扶梯\r\n";
+                            output << L"mov eax,[006A9EC0]\r\n";
+                            output << L"mov eax,[eax+768]\r\n";
+                            output << L"mov edi,#" << row << L"\r\n";
+                            output << L"push #" << column << L"\r\n";
+                            output << L"call 00408F40\r\n";
+                            break;
+                        case 4:
+                            output << L"// 生成禁止种植区（禁区）\r\n";
+                            output << L"push #" << row << L"\r\n";
+                            output << L"push #" << column << L"\r\n";
+                            output << L"call 008DA500\r\n";
+                            break;
+                        case 5:
+                            output << L"// 生成钉耙\r\n";
+                            output << L"mov dword ptr [007F893A],#" << row << L"\r\n";
+                            output << L"mov dword ptr [007F893E],#" << column << L"\r\n";
+                            output << L"call 007F8900\r\n";
+                            break;
+                        case 7:
+                            output << L"// 生成普通罐、植物罐或僵尸罐\r\n";
+                            output << L"push #" << static_cast<std::uint32_t>(object.contentType)
+                                   << L" //罐子内容id\r\n";
+                            output << L"push #" << (object.contentType == 3 ? object.value : 0)
+                                   << L" //阳光数量\r\n";
+                            output << L"push #" << (object.contentType == 1 ? object.value : 0)
+                                   << L" //植物id\r\n";
+                            output << L"push #" << (object.contentType == 2 ? object.value : 0)
+                                   << L" //僵尸id\r\n";
+                            output << L"push #" << row << L" //行\r\n";
+                            output << L"push #" << column << L" //列\r\n";
+                            output << L"push #" << static_cast<std::uint32_t>(object.style)
+                                   << L" //罐子id\r\n";
+                            output << L"call 0082C33B\r\n";
+                            break;
+                        case 8:
+                        case 9:
+                            output << L"// 生成"
+                                   << (object.objectType == 8 ? L"蓝色" : L"黑色")
+                                   << L"传送门\r\n";
+                            output << L"push #" << row << L"\r\n";
+                            output << L"push #" << column << L"\r\n";
+                            output << L"push #" << (object.objectType == 8 ? 4 : 5) << L"\r\n";
+                            output << L"call 008F3040\r\n";
+                            break;
+                        default:
+                            output << L"//此处应该生成未知场地物品类型 "
+                                   << object.objectType << L" --- 预留代码\r\n";
+                            break;
+                    }
+                    output << L"popad\r\n";
+                }
             } else {
-                output << L"movzx eax,byte ptr [esi] //植物ID\r\n";
-                output << L"push eax\r\n";
-                output << L"push dword ptr [esi+1] //行\r\n";
-                output << L"push dword ptr [esi+5] //列\r\n";
+            output << L"// 开局布置罐子和场地物品：共用一个 Call 分派循环\r\n";
+            if (hasFieldObjectType(13)) {
+                output << L"//此处应该生成向上箭头 --- 预留代码\r\n";
             }
-            output << L"call 0082B4DD\r\n";
-            output << (useBytePlantData ? L"add esi,03\r\n" : L"add esi,09\r\n");
-            output << L"jmp short PlantCallLoop\r\n";
-            output << L"PlantCallDone:\r\n";
+            if (hasFieldObjectType(14)) {
+                output << L"//此处应该生成向下箭头 --- 预留代码\r\n";
+            }
+            if (hasFieldObjectType(15)) {
+                output << L"//此处应该生成向左箭头 --- 预留代码\r\n";
+            }
+            if (hasFieldObjectType(16)) {
+                output << L"//此处应该生成向右箭头 --- 预留代码\r\n";
+            }
+            output << L"mov esi,FieldObjectCallData\r\n";
+            output << L"FieldObjectCallLoop:\r\n";
+            output << L"cmp esi,FieldObjectCallDataEnd\r\n";
+            output << L"jae FieldObjectCallDone\r\n";
+            output << L"mov eax,[esi+4] //场地物品类型\r\n";
+            if (hasFieldObjectType(1)) {
+                output << L"cmp eax,01\r\nje FieldObjectCallGrave\r\n";
+            }
+            if (hasFieldObjectType(2)) {
+                output << L"cmp eax,02\r\nje FieldObjectCallCrater\r\n";
+            }
+            if (hasFieldObjectType(3)) {
+                output << L"cmp eax,03\r\nje FieldObjectCallLadder\r\n";
+            }
+            if (hasFieldObjectType(4)) {
+                output << L"cmp eax,04\r\nje FieldObjectCallForbidden\r\n";
+            }
+            if (hasFieldObjectType(5)) {
+                output << L"cmp eax,05\r\nje FieldObjectCallRake\r\n";
+            }
+            if (hasFieldObjectType(7)) {
+                output << L"cmp eax,07\r\nje FieldObjectCallVase\r\n";
+            }
+            if (hasFieldObjectType(8) || hasFieldObjectType(9)) {
+                output << L"cmp eax,08\r\nje FieldObjectCallPortal\r\n";
+                output << L"cmp eax,09\r\nje FieldObjectCallPortal\r\n";
+            }
+            output << L"jmp FieldObjectCallNext\r\n";
+
+            if (hasFieldObjectType(1)) {
+                output << L"// 生成墓碑\r\n";
+                output << L"FieldObjectCallGrave:\r\n";
+                output << L"pushad\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\npush eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
+                output << L"call 0082C3CB\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(2)) {
+                output << L"// 生成弹坑\r\n";
+                output << L"FieldObjectCallCrater:\r\n";
+                output << L"pushad\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\npush eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
+                output << L"push dword ptr [esi+8] //时间\r\n";
+                output << L"call 0082C3A3\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(3)) {
+                output << L"// 生成扶梯\r\n";
+                output << L"FieldObjectCallLadder:\r\n";
+                output << L"pushad\r\n";
+                output << L"mov eax,[006A9EC0]\r\n";
+                output << L"mov eax,[eax+768]\r\n";
+                output << L"movzx edi,byte ptr [esi] //行\r\n";
+                output << L"movzx ecx,byte ptr [esi+1]\r\npush ecx //列\r\n";
+                output << L"call 00408F40\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(4)) {
+                output << L"// 生成禁止种植区（禁区）\r\n";
+                output << L"FieldObjectCallForbidden:\r\n";
+                output << L"pushad\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\npush eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
+                output << L"call 008DA500\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(5)) {
+                output << L"// 生成钉耙\r\n";
+                output << L"FieldObjectCallRake:\r\n";
+                output << L"pushad\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\n";
+                output << L"mov [007F893A],eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\n";
+                output << L"mov [007F893E],eax //列\r\n";
+                output << L"call 007F8900\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(7)) {
+                output << L"// 生成普通罐、植物罐或僵尸罐\r\n";
+                output << L"FieldObjectCallVase:\r\n";
+                output << L"pushad\r\n";
+                output << L"xor ebx,ebx //阳光数量\r\n";
+                output << L"xor ecx,ecx //植物id\r\n";
+                output << L"xor edx,edx //僵尸id\r\n";
+                output << L"mov eax,[esi+8]\r\n";
+                output << L"cmp byte ptr [esi+2],01\r\n";
+                output << L"je short FieldObjectVasePlant\r\n";
+                output << L"cmp byte ptr [esi+2],02\r\n";
+                output << L"je short FieldObjectVaseZombie\r\n";
+                output << L"cmp byte ptr [esi+2],03\r\n";
+                output << L"je short FieldObjectVaseSun\r\n";
+                output << L"jmp short FieldObjectVaseArguments\r\n";
+                output << L"FieldObjectVasePlant:\r\nmov ecx,eax\r\n";
+                output << L"jmp short FieldObjectVaseArguments\r\n";
+                output << L"FieldObjectVaseZombie:\r\nmov edx,eax\r\n";
+                output << L"jmp short FieldObjectVaseArguments\r\n";
+                output << L"FieldObjectVaseSun:\r\nmov ebx,eax\r\n";
+                output << L"FieldObjectVaseArguments:\r\n";
+                output << L"movzx eax,byte ptr [esi+2]\r\npush eax //罐子内容id\r\n";
+                output << L"push ebx //阳光数量\r\n";
+                output << L"push ecx //植物id\r\n";
+                output << L"push edx //僵尸id\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\npush eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
+                output << L"movzx eax,byte ptr [esi+3]\r\npush eax //罐子id\r\n";
+                output << L"call 0082C33B\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(8) || hasFieldObjectType(9)) {
+                output << L"// 生成蓝色或黑色传送门\r\n";
+                output << L"FieldObjectCallPortal:\r\n";
+                output << L"pushad\r\n";
+                output << L"movzx eax,byte ptr [esi]\r\npush eax //行\r\n";
+                output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
+                output << L"mov eax,[esi+4]\r\nsub eax,04\r\npush eax //4蓝5黑\r\n";
+                output << L"call 008F3040\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            output << L"FieldObjectCallNext:\r\n";
+            output << L"add esi,0C\r\n";
+            output << L"jmp FieldObjectCallLoop\r\n";
+            output << L"FieldObjectCallDone:\r\n";
+            }
+        }
+
+        if (!placedPlants.empty()) {
+            if (placedPlants.size() == 1) {
+                const auto& plant = placedPlants.front();
+                output << L"// 开局种植单个植物：直接调用\r\n";
+                output << L"pushad\r\n";
+                output << L"push #" << plant.id << L" //植物ID\r\n";
+                output << L"push #" << plant.row << L" //行\r\n";
+                output << L"push #" << plant.column << L" //列\r\n";
+                output << L"call 0082B4DD\r\n";
+                output << L"popad\r\n";
+            } else {
+                output << L"// 开局种植多个植物：共用一个植物 Call 循环\r\n";
+                output << L"mov esi,PlantCallData\r\n";
+                output << L"PlantCallLoop:\r\n";
+                output << L"cmp esi,PlantCallDataEnd\r\n";
+                output << L"jae short PlantCallDone\r\n";
+                output << L"pushad\r\n";
+                if (useBytePlantData) {
+                    output << L"movzx eax,byte ptr [esi] //植物ID\r\n";
+                    output << L"push eax\r\n";
+                    output << L"movzx eax,byte ptr [esi+1] //行\r\n";
+                    output << L"push eax\r\n";
+                    output << L"movzx eax,byte ptr [esi+2] //列\r\n";
+                    output << L"push eax\r\n";
+                } else {
+                    output << L"movzx eax,byte ptr [esi] //植物ID\r\n";
+                    output << L"push eax\r\n";
+                    output << L"push dword ptr [esi+1] //行\r\n";
+                    output << L"push dword ptr [esi+5] //列\r\n";
+                }
+                output << L"call 0082B4DD\r\n";
+                output << L"popad\r\n";
+                output << (useBytePlantData ? L"add esi,03\r\n" : L"add esi,09\r\n");
+                output << L"jmp short PlantCallLoop\r\n";
+                output << L"PlantCallDone:\r\n";
+            }
         }
 
         if (!placedZombies.empty()) {
-            output << L"// 开局放置僵尸：共用一个僵尸 Call 循环\r\n";
-            output << L"mov esi,ZombieCallData\r\n";
-            output << L"ZombieCallLoop:\r\n";
-            output << L"cmp esi,ZombieCallDataEnd\r\n";
-            output << L"jae short ZombieCallDone\r\n";
-            output << L"mov ecx,[006A9EC0]\r\n";
-            output << L"test ecx,ecx\r\n";
-            output << L"je short ZombieCallDone\r\n";
-            output << L"mov ecx,[ecx+768]\r\n";
-            output << L"test ecx,ecx\r\n";
-            output << L"je short ZombieCallDone\r\n";
-            output << L"mov ecx,[ecx+160]\r\n";
-            output << L"test ecx,ecx\r\n";
-            output << L"je short ZombieCallDone\r\n";
-            if (useByteZombieData) {
-                output << L"movzx eax,byte ptr [esi+1] //行\r\n";
-                output << L"movzx edx,byte ptr [esi+2] //列\r\n";
-                output << L"push edx\r\n";
-                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
-                output << L"push edx\r\n";
+            if (placedZombies.size() == 1) {
+                const auto& zombie = placedZombies.front();
+                const std::int32_t column = std::max<std::int32_t>(0,
+                    static_cast<std::int32_t>((zombie.x - 10.0f) / 80.0f));
+                output << L"// 开局放置单个僵尸：直接调用\r\n";
+                output << L"pushad\r\n";
+                output << L"mov ecx,[006A9EC0]\r\n";
+                output << L"mov ecx,[ecx+768]\r\n";
+                output << L"mov ecx,[ecx+160]\r\n";
+                output << L"mov eax,#" << zombie.row << L" //行\r\n";
+                output << L"push #" << column << L" //列\r\n";
+                output << L"push #" << zombie.id << L" //僵尸类型\r\n";
+                output << L"call 0042A0F0\r\n";
+                output << L"popad\r\n";
             } else {
-                output << L"mov eax,[esi+1] //行\r\n";
-                output << L"push dword ptr [esi+5] //列\r\n";
-                output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
-                output << L"push edx\r\n";
+                output << L"// 开局放置多个僵尸：共用一个僵尸 Call 循环\r\n";
+                output << L"mov esi,ZombieCallData\r\n";
+                output << L"ZombieCallLoop:\r\n";
+                output << L"cmp esi,ZombieCallDataEnd\r\n";
+                output << L"jae short ZombieCallDone\r\n";
+                output << L"pushad\r\n";
+                output << L"mov ecx,[006A9EC0]\r\n";
+                output << L"test ecx,ecx\r\n";
+                output << L"je short ZombieCallAbort\r\n";
+                output << L"mov ecx,[ecx+768]\r\n";
+                output << L"test ecx,ecx\r\n";
+                output << L"je short ZombieCallAbort\r\n";
+                output << L"mov ecx,[ecx+160]\r\n";
+                output << L"test ecx,ecx\r\n";
+                output << L"je short ZombieCallAbort\r\n";
+                if (useByteZombieData) {
+                    output << L"movzx eax,byte ptr [esi+1] //行\r\n";
+                    output << L"movzx edx,byte ptr [esi+2] //列\r\n";
+                    output << L"push edx\r\n";
+                    output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
+                    output << L"push edx\r\n";
+                } else {
+                    output << L"mov eax,[esi+1] //行\r\n";
+                    output << L"push dword ptr [esi+5] //列\r\n";
+                    output << L"movzx edx,byte ptr [esi] //僵尸类型\r\n";
+                    output << L"push edx\r\n";
+                }
+                output << L"call 0042A0F0\r\n";
+                output << L"popad\r\n";
+                output << (useByteZombieData ? L"add esi,03\r\n" : L"add esi,09\r\n");
+                output << L"jmp short ZombieCallLoop\r\n";
+                output << L"ZombieCallAbort:\r\n";
+                output << L"popad\r\n";
+                output << L"ZombieCallDone:\r\n";
             }
-            output << L"call 0042A0F0\r\n";
-            output << (useByteZombieData ? L"add esi,03\r\n" : L"add esi,09\r\n");
-            output << L"jmp short ZombieCallLoop\r\n";
-            output << L"ZombieCallDone:\r\n";
         }
 
         if (hasInitLevelCall) {
@@ -1205,7 +1590,39 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
 
         // 数据表统一放在 InitLevelCall 的 ret 后，避免正常执行流进入数据。
-        if (!placedPlants.empty()) {
+        if (fieldObjects.size() > 1) {
+            const auto fieldTypeName = [](std::uint32_t type) {
+                switch (type) {
+                    case 1: return L"墓碑";
+                    case 2: return L"弹坑";
+                    case 3: return L"扶梯";
+                    case 4: return L"禁止种植区";
+                    case 5: return L"钉耙";
+                    case 7: return L"罐子";
+                    case 8: return L"蓝色传送门";
+                    case 9: return L"黑色传送门";
+                    case 13: return L"向上箭头";
+                    case 14: return L"向下箭头";
+                    case 15: return L"向左箭头";
+                    case 16: return L"向右箭头";
+                    default: return L"未知场地物品";
+                }
+            };
+            output << L"FieldObjectCallData:\r\n";
+            for (const auto& object : fieldObjects) {
+                output << L"db #" << static_cast<std::uint32_t>(object.row)
+                       << L",#" << static_cast<std::uint32_t>(object.column)
+                       << L",#" << static_cast<std::uint32_t>(object.contentType)
+                       << L",#" << static_cast<std::uint32_t>(object.style) << L"\r\n";
+                output << L"dd #" << object.objectType << L",#" << object.value
+                       << L" // " << fieldTypeName(object.objectType) << L"，"
+                       << static_cast<std::uint32_t>(object.row) + 1 << L"行"
+                       << static_cast<std::uint32_t>(object.column) + 1 << L"列\r\n";
+            }
+            output << L"FieldObjectCallDataEnd:\r\n";
+        }
+
+        if (placedPlants.size() > 1) {
             output << L"PlantCallData:\r\n";
             for (const auto& plant : placedPlants) {
                 const wchar_t* knownName = FindPlantName(plant.id);
@@ -1225,7 +1642,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             output << L"PlantCallDataEnd:\r\n";
         }
 
-        if (!placedZombies.empty()) {
+        if (placedZombies.size() > 1) {
             output << L"ZombieCallData:\r\n";
             for (const auto& zombie : placedZombies) {
                 const std::int32_t column = std::max<std::int32_t>(0,

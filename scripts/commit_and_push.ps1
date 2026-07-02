@@ -1,5 +1,5 @@
 param(
-    [string]$Message = "refactor(ProjectStructure): 拆分源码并整理工程目录"
+    [string]$Message = "feat(FieldObjects): 读取并生成罐子与场地物品"
 )
 
 $ErrorActionPreference = "Stop"
