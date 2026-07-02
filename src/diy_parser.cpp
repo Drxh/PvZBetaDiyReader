@@ -351,6 +351,8 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     std::vector<bool> zombieSpawnFlags(33, false);
     std::vector<std::uint32_t> zombieWeights(33, 0);
     std::vector<std::uint32_t> zombieLevels(33, 0);
+    std::vector<bool> zombieWeightModified(33, false);
+    std::vector<bool> zombieLevelModified(33, false);
     // 文件 0x3436–0x343B 对应 DIY 地址 0x836F36–0x836F3B，每字节控制一行出怪类型。
     // 文件值：0 默认、1 不出怪、2 陆地、3 水路；写入游戏对象时需分别转换为 0、1、2。
     std::vector<std::uint8_t> rowSpawnTypes(6, 0);
@@ -436,6 +438,11 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     for (std::size_t zombieId = 0; zombieId < zombieWeights.size(); ++zombieId) {
         zombieWeights[zombieId] = ReadDword(data, zombieWeightOffset + zombieId * 4);
         zombieLevels[zombieId] = ReadDword(data, zombieLevelOffset + zombieId * 4);
+        // 权重 0 也是有效修改，不能用“非零”判断；应与该僵尸的默认权重比较。
+        zombieWeightModified[zombieId] =
+            modifyZombieWeights && zombieWeights[zombieId] != kDefaultZombieWeights[zombieId];
+        zombieLevelModified[zombieId] =
+            modifyZombieLevels && zombieLevels[zombieId] != kDefaultZombieLevels[zombieId];
     }
 
     // 文件起始 0x84 字节映射到 0x7B4000+ZID*4 的出怪开关。
@@ -897,13 +904,13 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
         output << kZombieShortNames[zombieId];
         output << L"（级别:";
-        if (modifyZombieLevels && zombieLevels[zombieId] != kDefaultZombieLevels[zombieId]) {
+        if (zombieLevelModified[zombieId]) {
             output << zombieLevels[zombieId];
         } else {
             output << L"未修改";
         }
         output << L"/权重:";
-        if (modifyZombieWeights && zombieWeights[zombieId] != kDefaultZombieWeights[zombieId]) {
+        if (zombieWeightModified[zombieId]) {
             output << zombieWeights[zombieId];
         } else {
             output << L"未修改";
@@ -1068,7 +1075,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             output << L"\r\n// 出怪权重\r\n";
             output << L"zombieWeight:\r\n";
             for (std::size_t zombieId = 0; zombieId < zombieWeights.size(); ++zombieId) {
-                if (zombieWeights[zombieId] == kDefaultZombieWeights[zombieId]) {
+                if (!zombieWeightModified[zombieId]) {
                     continue;
                 }
                 output << L"dd #" << (zombieId == 0 ? 33 : zombieId) << L"\r\n";
@@ -1085,7 +1092,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             output << L"\r\n// 出怪级别\r\n";
             output << L"zombieLevel:\r\n";
             for (std::size_t zombieId = 0; zombieId < zombieLevels.size(); ++zombieId) {
-                if (zombieLevels[zombieId] == kDefaultZombieLevels[zombieId]) {
+                if (!zombieLevelModified[zombieId]) {
                     continue;
                 }
                 output << L"dd #" << (zombieId == 0 ? 33 : zombieId) << L"\r\n";
