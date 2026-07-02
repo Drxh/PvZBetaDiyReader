@@ -235,7 +235,7 @@ inline constexpr AddressName kDiyAddresses[] = {
     {0x007004CC, L"无限M记樱桃", false},
     {0x007004D0, L"预留 - 清空桌面标识", false},
     {0x007004D4, L"浮游炮不消失", false},
-    {0x007004D8, L"自定义舞王召唤", false},
+    {0x007004D8, L"自定义舞王召唤", true},
     {0x00700A58, L"吹风事件触发波", true},
     {0x00700A5C, L"灭阳事件触发波", true},
     {0x00700A60, L"速战事件触发波", true},
