@@ -10,7 +10,7 @@ if not errorlevel 1 (
 
 if not exist "build" mkdir "build"
 
-windres "resources\resource.rc" -I "include" -O coff -o "build\resource.o"
+windres --codepage=65001 "resources\resource.rc" -I "include" -O coff -o "build\resource.o"
 if errorlevel 1 (
     echo Resource build failed.
     pause

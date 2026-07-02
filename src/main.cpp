@@ -392,6 +392,44 @@ void HandleDeveloperClick(HWND window) {
                 L"β版DIY文件读取器", MB_ICONINFORMATION);
 }
 
+// “关于”窗口消息处理：加载并显示 48×48 程序图标，处理确认和关闭操作。
+INT_PTR CALLBACK AboutDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM) {
+    switch (message) {
+    case WM_INITDIALOG: {
+        // 显式请求 48×48 图标，避免静态控件退回系统默认的信息感叹号图标。
+        const HICON icon = static_cast<HICON>(LoadImageW(
+            GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON),
+            IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
+        SendDlgItemMessageW(
+            dialog, IDC_ABOUT_ICON, STM_SETICON,
+            reinterpret_cast<WPARAM>(icon), 0);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL) {
+            EndDialog(dialog, LOWORD(wParam));
+            return TRUE;
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+// 打开自定义“关于”窗口，避免使用固定布局和系统提示图标的 MessageBox。
+void ShowAboutDialog(HWND owner) {
+    DialogBoxParamW(
+        GetModuleHandleW(nullptr),
+        MAKEINTRESOURCEW(IDD_ABOUT_DIALOG),
+        owner,
+        AboutDialogProc,
+        0);
+}
+
 // 按窗口客户区大小重新排列按钮、路径、结果框和两个隐藏按钮。
 void ResizeControls(HWND window) {
     RECT client{};
@@ -450,13 +488,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         } else if (LOWORD(wParam) == kExportButton) {
             ExportText(window);
         } else if (LOWORD(wParam) == kAboutButton) {
-            MessageBoxW(window,
-                        L"β版DIY文件读取器\r\n"
-                        L"版本：v1.0\r\n\r\n"
-                        L"项目开发：Dr_xh\r\n"
-                        L"协作开发：Codex",
-                        L"关于 β版DIY文件读取器",
-                        MB_OK | MB_ICONINFORMATION);
+            ShowAboutDialog(window);
         } else if (LOWORD(wParam) == kDeveloperButtonLeft ||
                    LOWORD(wParam) == kDeveloperButtonRight) {
             HandleDeveloperClick(window);
