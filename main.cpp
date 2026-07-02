@@ -638,6 +638,15 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     std::vector<bool> zombieSpawnFlags(33, false);
     std::vector<std::uint32_t> zombieWeights(33, 0);
     std::vector<std::uint32_t> zombieLevels(33, 0);
+    // 文件 0x3436–0x343B 对应 DIY 地址 0x836F36–0x836F3B，每字节控制一行出怪类型。
+    // 文件值：0 默认、1 不出怪、2 陆地、3 水路；写入游戏对象时需分别转换为 0、1、2。
+    std::vector<std::uint8_t> rowSpawnTypes(6, 0);
+    constexpr std::size_t rowSpawnTypeOffset = 0x3436;
+    for (std::size_t row = 0; row < rowSpawnTypes.size(); ++row) {
+        if (rowSpawnTypeOffset + row < data.size()) {
+            rowSpawnTypes[row] = data[rowSpawnTypeOffset + row];
+        }
+    }
     const auto levelNameBytes = ReadLevelNameBytes(data);
     const std::wstring levelName = DecodeGbk(levelNameBytes);
     const auto startLevelMessageBytes = ReadStartLevelMessageBytes(data);
@@ -960,6 +969,29 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         output << L"BGM修改为" << kBgmNames[bgm] << L"\r\n";
     } else {
         output << L"BGM修改为" << bgm << L"\r\n";
+    }
+
+    const auto modifiedRowSpawnTypeCount = static_cast<std::size_t>(std::count_if(
+        rowSpawnTypes.begin(), rowSpawnTypes.end(),
+        [](std::uint8_t type) { return type != 0; }));
+    if (modifiedRowSpawnTypeCount != 0) {
+        constexpr const wchar_t* rowSpawnTypeNames[] = {
+            L"默认出怪", L"禁用出怪", L"陆地出怪", L"水路出怪"
+        };
+        output << L"\r\n已修改出怪类型\r\n";
+        for (std::size_t row = 0; row < rowSpawnTypes.size(); ++row) {
+            const std::uint8_t type = rowSpawnTypes[row];
+            if (type == 0) {
+                continue;
+            }
+            output << L"第" << row + 1 << L"行出怪类型为\"";
+            if (type < std::size(rowSpawnTypeNames)) {
+                output << rowSpawnTypeNames[type];
+            } else {
+                output << L"未知类型" << static_cast<std::uint32_t>(type);
+            }
+            output << L"\"\r\n";
+        }
     }
 
     if (!placedPlants.empty()) {
@@ -1310,6 +1342,39 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         for (std::size_t zombieId = 0; zombieId < zombieSpawnFlags.size(); ++zombieId) {
             output << (zombieSpawnFlags[zombieId] ? L"db 01" : L"db 00")
                    << L"  // " << kZombieShortNames[zombieId] << L"\r\n";
+        }
+
+        if (modifiedRowSpawnTypeCount != 0) {
+            output << L"\r\n// 设置每行出怪类型：主动读取关卡对象指针并检查两层空指针\r\n";
+            output << L"SetRowSpawnTypeCall:\r\n";
+            output << L"push eax\r\n";
+            output << L"mov eax,[006A9EC0]\r\n";
+            output << L"test eax,eax\r\n";
+            output << L"je short SetRowSpawnTypeRestore\r\n";
+            output << L"mov eax,[eax+768]\r\n";
+            output << L"test eax,eax\r\n";
+            output << L"je short SetRowSpawnTypeRestore\r\n";
+            for (std::size_t row = 0; row < rowSpawnTypes.size(); ++row) {
+                const std::uint8_t fileType = rowSpawnTypes[row];
+                if (fileType == 0 || fileType > 3) {
+                    continue;
+                }
+                const std::uint32_t gameType = fileType - 1;
+                output << L"mov dword ptr [eax+" << std::uppercase << std::hex
+                       << (0x5D8 + row * 4) << std::dec << L"],#"
+                       << gameType << L" // 第" << row + 1 << L"行：";
+                if (fileType == 1) {
+                    output << L"禁用出怪";
+                } else if (fileType == 2) {
+                    output << L"陆地出怪";
+                } else {
+                    output << L"水路出怪";
+                }
+                output << L"\r\n";
+            }
+            output << L"SetRowSpawnTypeRestore:\r\n";
+            output << L"pop eax\r\n";
+            output << L"ret\r\n";
         }
 
         // 放置 Call 位于开发者文本尾部；每条记录使用三个字节，减少注入空间。
