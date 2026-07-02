@@ -4,21 +4,17 @@
  * 非数值类地址黑名单位于本文件顶部，后续可直接补充。
  ******************************************************************************/
 
-#define UNICODE
-#define _UNICODE
-#define _WIN32_WINNT 0x0501
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "binary_utils.h"
 #include "data_constants.h"
 #include "diy_parser.h"
+#include "text_utils.h"
 
 namespace pvz {
 namespace {
@@ -49,54 +45,6 @@ constexpr std::uint32_t kDiyMatrixBlacklist[] = {
     0x700A70  // 关闭精英
 };
 
-
-std::wstring NumberText(std::uint32_t value) {
-    std::wostringstream stream;
-    stream << value;
-    return stream.str();
-}
-
-// 将整数转换为至少两位的十进制文本，主要用于场景、波数和难度矩阵。
-std::wstring TwoDigitNumber(std::uint32_t value) {
-    std::wostringstream stream;
-    stream << std::setw(2) << std::setfill(L'0') << value;
-    return stream.str();
-}
-
-
-// 以小端序读取一个 DWORD；旧版短文件越界时按需求返回 0。
-std::uint32_t ReadDword(const std::vector<std::uint8_t>& data, std::size_t offset) {
-    if (offset + 4 > data.size()) {
-        return 0;
-    }
-    return static_cast<std::uint32_t>(data[offset]) |
-           (static_cast<std::uint32_t>(data[offset + 1]) << 8) |
-           (static_cast<std::uint32_t>(data[offset + 2]) << 16) |
-           (static_cast<std::uint32_t>(data[offset + 3]) << 24);
-}
-
-// 按 IEEE-754 小端格式读取 FLOAT；越界时按旧版缺失数据返回 0。
-float ReadFloat(const std::vector<std::uint8_t>& data, std::size_t offset) {
-    const std::uint32_t bits = ReadDword(data, offset);
-    float value = 0.0f;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-// 将地址格式化为8位大写十六进制文本，不添加 0x 前缀。
-std::wstring HexAddress(std::uint32_t value) {
-    std::wostringstream stream;
-    stream << std::uppercase << std::hex << std::setw(8) << std::setfill(L'0') << value;
-    return stream.str();
-}
-
-// 将单字节格式化为2位大写十六进制文本，供 db 矩阵使用。
-std::wstring HexByte(std::uint8_t value) {
-    std::wostringstream stream;
-    stream << std::uppercase << std::hex << std::setw(2) << std::setfill(L'0')
-           << static_cast<unsigned int>(value);
-    return stream.str();
-}
 
 // 从文件偏移 0x360 读取零结尾的开局提示原始字节，最长 0xCC 字节。
 std::vector<std::uint8_t> ReadStartLevelMessageBytes(
@@ -136,28 +84,6 @@ std::vector<std::uint8_t> ReadLevelNameBytes(
         bytes.push_back(0);
     }
     return bytes;
-}
-
-// 将零结尾的 CP936/GBK 字节转换为 Windows 宽字符文本。
-std::wstring DecodeGbk(const std::vector<std::uint8_t>& bytes) {
-    if (bytes.empty() || bytes.front() == 0) {
-        return L"";
-    }
-    std::size_t textLength = 0;
-    while (textLength < bytes.size() && bytes[textLength] != 0) {
-        ++textLength;
-    }
-    const int wideLength = MultiByteToWideChar(
-        936, 0, reinterpret_cast<const char*>(bytes.data()),
-        static_cast<int>(textLength), nullptr, 0);
-    if (wideLength <= 0) {
-        return L"";
-    }
-    std::wstring text(static_cast<std::size_t>(wideLength), L'\0');
-    MultiByteToWideChar(
-        936, 0, reinterpret_cast<const char*>(bytes.data()),
-        static_cast<int>(textLength), text.data(), wideLength);
-    return text;
 }
 
 // 按植物 ID 查询内置植物名称表；未找到时返回 nullptr。

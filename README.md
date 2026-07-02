@@ -28,7 +28,9 @@ build.bat     Windows 一键构建脚本
 ```
 
 `src/main.cpp` 负责程序入口、配置、文件操作和 Win32 界面；
-`src/diy_parser.cpp` 负责 βdiy 数据解析与开发者矩阵生成。
+`src/diy_parser.cpp` 负责 βdiy 数据解析与开发者矩阵生成；
+`src/binary_utils.cpp` 负责小端二进制数值读取；
+`src/text_utils.cpp` 负责数值格式化与 GBK 文本解码。
 
 ## 构建
 
