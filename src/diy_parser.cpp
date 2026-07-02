@@ -468,11 +468,11 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
 
     constexpr std::size_t banCardOffset = 0x15C;
     constexpr std::size_t banCardCapacity = 129;
-    // Ban 卡存储值比真实 ID 大1，遇到0立即结束，随后排序去重供显示和矩阵使用。
+    // Ban 卡存储值比真实 ID 大1；表内允许存在空槽，0只跳过当前槽，不能提前结束扫描。
     for (std::size_t index = 0; index < banCardCapacity; ++index) {
         const std::uint32_t storedId = ReadDword(data, banCardOffset + index * 4);
         if (storedId == 0) {
-            break;
+            continue;
         }
         const std::uint32_t cardId = storedId - 1;
         if (cardId <= 155) {
