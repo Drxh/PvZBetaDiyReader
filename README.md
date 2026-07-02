@@ -12,14 +12,30 @@ CE/汇编开发使用的矩阵。
 - 静态编译，不依赖 MinGW 运行库。
 - 解析关卡名称、提示、卡牌、出怪、Ban 卡及开局放置等数据。
 
-详细二进制结构参见 [DIY_FILE_MAPPING.md](DIY_FILE_MAPPING.md)。
+详细二进制结构参见 [DIY_FILE_MAPPING.md](docs/DIY_FILE_MAPPING.md)。
+
+## 工程结构
+
+```text
+assets/       图标等静态资源
+docs/         DIY 文件映射文档
+include/      公共头文件与内置常量
+resources/    Windows 资源脚本
+scripts/      提交辅助脚本
+src/          程序入口与 DIY 解析模块
+TestDiy/      本地测试关卡（Git 忽略）
+build.bat     Windows 一键构建脚本
+```
+
+`src/main.cpp` 负责程序入口、配置、文件操作和 Win32 界面；
+`src/diy_parser.cpp` 负责 βdiy 数据解析与开发者矩阵生成。
 
 ## 构建
 
 运行 `build.bat`，或使用：
 
 ```powershell
-g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ main.cpp -o PvZBetaDiyReader.exe -lcomdlg32 -lshell32 -lcrypt32 -lgdi32
+build.bat
 ```
 
 ## 命令行
@@ -34,9 +50,8 @@ PvZBetaDiyReader.exe -v
 
 ## 提交
 
-`commit_and_push.ps1` 会提交当前项目变更并推送当前分支：
+`scripts/commit_and_push.ps1` 会提交当前项目变更并推送当前分支：
 
 ```powershell
-.\commit_and_push.ps1 -Message "feat(Feature): 中文说明"
+.\scripts\commit_and_push.ps1 -Message "feat(Feature): 中文说明"
 ```
-

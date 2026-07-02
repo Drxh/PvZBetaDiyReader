@@ -1,18 +1,31 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-windres resource.rc -O coff -o resource.o
+
+tasklist /FI "IMAGENAME eq PvZBetaDiyReader.exe" 2>NUL | find /I "PvZBetaDiyReader.exe" >NUL
+if not errorlevel 1 (
+    echo Closing the running PvZBetaDiyReader.exe...
+    taskkill /F /IM PvZBetaDiyReader.exe >NUL 2>&1
+)
+
+if not exist "build" mkdir "build"
+
+windres "resources\resource.rc" -I "include" -O coff -o "build\resource.o"
 if errorlevel 1 (
     echo Resource build failed.
     pause
     exit /b 1
 )
-g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ main.cpp resource.o -o "PvZBetaDiyReader.exe" -lcomdlg32 -lshell32 -lcrypt32 -lgdi32
+g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ ^
+    -I "include" ^
+    "src\main.cpp" "src\diy_parser.cpp" "build\resource.o" ^
+    -o "PvZBetaDiyReader.exe" ^
+    -lcomdlg32 -lshell32 -lcrypt32 -lgdi32
 if errorlevel 1 (
     echo Build failed.
     pause
     exit /b 1
 )
-del /q resource.o
+del /q "build\resource.o"
 echo Build succeeded: PvZBetaDiyReader.exe
 pause

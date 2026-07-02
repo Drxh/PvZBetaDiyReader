@@ -1,6 +1,7 @@
 /TestDiy/
 /config.ini
 /Output.txt
+/build/
 *.o
 /*.txt.tmp
 /*.bak
