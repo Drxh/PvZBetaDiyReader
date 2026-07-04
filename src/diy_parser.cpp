@@ -573,7 +573,10 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     if (!fixedCardMode && !conveyorMode) {
         output << L"卡牌配置（卡槽数量：" << slotCount << L"，自选卡模式）\r\n";
     } else {
-        output << L"卡牌配置（卡槽数量：" << slotCount << L"，"
+        // 传送带界面固定使用 10 个显示槽，不受 DIY 卡槽数量字段影响。
+        const std::uint32_t displayedSlotCount =
+            conveyorMode ? 10 : slotCount;
+        output << L"卡牌配置（卡槽数量：" << displayedSlotCount << L"，"
                << (fixedCardMode ? L"固定卡模式" : L"传送带模式") << L"）\r\n";
         for (const auto& card : cards) {
             const SeedCardValueItem* modifiedValue = findSeedCardValue(card.id);
