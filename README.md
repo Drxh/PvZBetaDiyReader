@@ -27,10 +27,14 @@ TestDiy/      本地测试关卡（Git 忽略）
 build.bat     Windows 一键构建脚本
 ```
 
-`src/main.cpp` 负责程序入口、配置、文件操作和 Win32 界面；
-`src/diy_parser.cpp` 负责 βdiy 数据解析与开发者矩阵生成；
-`src/binary_utils.cpp` 负责小端二进制数值读取；
-`src/text_utils.cpp` 负责数值格式化与 GBK 文本解码。
+- `src/binary_utils.cpp`：读取小端二进制数值。
+- `src/diy_parser.cpp`：组织 βdiy 整体解析与开发者矩阵生成。
+- `src/feature_rules.cpp`：维护内部地址、默认值和矩阵黑名单规则。
+- `src/level_records.cpp`：读取开局植物、僵尸和场地物品记录。
+- `src/level_text.cpp`：读取关卡名称与开局提示原始字节。
+- `src/main.cpp`：负责程序入口、配置、文件操作和 Win32 界面。
+- `src/parser_names.cpp`：解析植物、卡牌和地址名称。
+- `src/text_utils.cpp`：负责数值格式化与 GBK 文本解码。
 
 ## 构建
 
