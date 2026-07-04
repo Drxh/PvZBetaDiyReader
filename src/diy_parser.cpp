@@ -182,14 +182,21 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     }
 
     constexpr std::size_t fixedCardOffset = 0x500 + (0x70027C - 0x700000);
+    constexpr std::size_t legacySlotCountOffset =
+        0x500 + (0x700280 - 0x700000);
     constexpr std::size_t slotCountOffset = 0x500 + (0x7002C0 - 0x700000);
     const bool fixedCardMode = ReadDword(data, fixedCardOffset) == 1;
     const std::uint32_t conveyorCardCount =
         std::min<std::uint32_t>(ReadDword(data, 0x92), 64);
     const bool conveyorMode = !fixedCardMode && conveyorCardCount != 0;
-    const std::uint32_t configuredSlotCount = ReadDword(data, slotCountOffset);
-    const std::uint32_t slotCount = std::min<std::uint32_t>(
-        configuredSlotCount == 0 ? 10 : configuredSlotCount, 64);
+    // 0x7002C0 是高优先级强制值：0 表示不强制，1～11 分别表示 0～10 槽。
+    // 未强制时回退读取 0x700280 保存的普通卡槽数量。
+    const std::uint32_t forcedSlotCount = ReadDword(data, slotCountOffset);
+    const std::uint32_t legacySlotCount =
+        ReadDword(data, legacySlotCountOffset);
+    const std::uint32_t slotCount = forcedSlotCount == 0
+        ? std::min<std::uint32_t>(legacySlotCount, 10)
+        : std::min<std::uint32_t>(forcedSlotCount - 1, 10);
     const std::uint32_t cardCount =
         fixedCardMode ? slotCount : (conveyorMode ? conveyorCardCount : 0);
     // 固定卡读取卡片 ID；传送带在相同结构中额外读取每张卡的权重。
