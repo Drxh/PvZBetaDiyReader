@@ -1,6 +1,8 @@
 #include "advanced_placement.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <sstream>
@@ -16,6 +18,29 @@ constexpr std::size_t kAdvancedPlacementBegin = 0x5000;
 constexpr std::size_t kAdvancedPlacementEnd = 0xDF00;
 constexpr std::size_t kAdvancedPlacementRecordSize = 0x50;
 
+std::wstring NumberText(std::uint32_t value) {
+    std::wostringstream output;
+    output << value;
+    return output.str();
+}
+
+// 将 DWORD 输出为 8 位十六进制文本，主要用于开发者汇编中保留 FLOAT 原始位。
+std::wstring HexDword(std::uint32_t value) {
+    std::wostringstream output;
+    output << std::uppercase << std::hex;
+    output.width(8);
+    output.fill(L'0');
+    output << value;
+    return output.str();
+}
+
+// 把 FLOAT 原样转为 DWORD 位模式，避免用十进制文本重建时产生精度差。
+std::uint32_t FloatBits(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 constexpr const wchar_t* kZombieNames[] = {
     L"普通僵尸", L"旗帜僵尸", L"路障僵尸", L"撑杆僵尸", L"铁桶僵尸",
     L"读报僵尸", L"铁栅门僵尸", L"橄榄球僵尸", L"舞王僵尸", L"伴舞僵尸",
@@ -26,12 +51,60 @@ constexpr const wchar_t* kZombieNames[] = {
     L"机枪僵尸", L"窝瓜僵尸", L"高坚果僵尸", L"红眼巨人"
 };
 
-std::wstring NumberText(std::uint32_t value) {
-    std::wostringstream output;
-    output << value;
-    return output.str();
+// 将紧凑记录按单行 BYTE 输出，减少大量高级放置数据占用的文本行数。
+void AppendByteRecord(
+    std::wostringstream& output,
+    const std::vector<std::uint8_t>& bytes,
+    const std::wstring& comment) {
+    output << L"db ";
+    for (std::size_t index = 0; index < bytes.size(); ++index) {
+        if (index != 0) output << L" ";
+        output << std::uppercase << std::hex;
+        output.width(2);
+        output.fill(L'0');
+        output << static_cast<std::uint32_t>(bytes[index]);
+    }
+    output << std::dec << L" //" << comment << L"\r\n";
 }
 
+// 按小端序把 DWORD 写入紧凑数据表。
+void AppendDwordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint32_t value) {
+    for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+        bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+}
+
+// 按小端序把 WORD 写入紧凑数据表。
+void AppendWordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint16_t value) {
+    bytes.push_back(static_cast<std::uint8_t>(value));
+    bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+}
+
+// 写入 byte 修改项：WORD 目标偏移 + BYTE 目标值。
+// 运行时读取 offset 到 EBX 后，用 [eax+ebx] 写入刚生成对象。
+void AppendByteModifier(
+    std::vector<std::uint8_t>& bytes,
+    std::uint16_t offset,
+    std::uint8_t value) {
+    AppendWordBytes(bytes, offset);
+    bytes.push_back(value);
+}
+
+// 写入 dword 修改项：WORD 目标偏移 + DWORD 目标值。
+// 用独立 dword 表，避免 byte 字段被 dword 写入覆盖相邻状态。
+void AppendDwordModifier(
+    std::vector<std::uint8_t>& bytes,
+    std::uint16_t offset,
+    std::uint32_t value) {
+    AppendWordBytes(bytes, offset);
+    AppendDwordBytes(bytes, value);
+}
+
+// 按最新编号表把高级放置场地物品 ID 转为普通显示名称。
 std::wstring FieldObjectName(std::uint32_t type) {
     switch (type) {
         case 1: return L"墓碑";
@@ -55,6 +128,7 @@ std::wstring FieldObjectName(std::uint32_t type) {
     }
 }
 
+// 罐子类型只在 GridItemType=7 时有效，其他场地物品会复用这些字节。
 std::wstring VaseTypeName(std::uint8_t type) {
     switch (type) {
         case 3: return L"问号罐";
@@ -64,6 +138,7 @@ std::wstring VaseTypeName(std::uint8_t type) {
     }
 }
 
+// 按僵尸 ID 返回高级放置普通显示名称；未知 ID 保留数字，避免误判。
 std::wstring ZombieName(std::uint32_t id) {
     if (id < std::size(kZombieNames)) {
         return kZombieNames[id];
@@ -71,6 +146,7 @@ std::wstring ZombieName(std::uint32_t id) {
     return L"未知僵尸ID " + NumberText(id);
 }
 
+// 按卡片 ID 返回罐子内容显示名称；找不到时输出未知卡片 ID。
 std::wstring CardName(std::uint32_t id) {
     const wchar_t* name = FindCardName(id);
     return name != nullptr
@@ -78,6 +154,39 @@ std::wstring CardName(std::uint32_t id) {
         : (L"未知卡片ID " + NumberText(id));
 }
 
+// 按植物 ID 返回高级放置普通显示名称；多别名只取第一个类别名。
+std::wstring PlantName(std::uint32_t id) {
+    const wchar_t* name = FindPlantName(id);
+    return name != nullptr
+        ? FirstAliasName(name)
+        : (L"未知植物ID " + NumberText(id));
+}
+
+// 把高级放置使用的像素 X 坐标换算为零基列。
+// 高级放置保存的是像素 X；这里按棋盘格宽 80 换算为零基列。
+std::int32_t ColumnFromX(std::int32_t x) {
+    return (x - 40) / 80;
+}
+
+// 根据场景类型，把植物像素坐标换算为零基行。
+// 高级植物只保存像素 X/Y，没有直接保存行列；屋顶场景需要按列修正斜坡偏移。
+std::int32_t RowFromCoordinates(
+    std::uint32_t scene,
+    std::int32_t x,
+    std::int32_t y) {
+    const std::int32_t column = ColumnFromX(x);
+    if (scene == 2 || scene == 3) {
+        return (y - 80) / 85;
+    }
+    if (scene == 4 || scene == 5) {
+        return column <= 4
+            ? (y - 170 + 20 * column) / 85
+            : (y - 70) / 85;
+    }
+    return (y - 80) / 100;
+}
+
+// 根据罐子内容类型生成普通输出文本，只有 GridItemType=7 时该字段组才按罐子解释。
 std::wstring VaseContentText(const AdvancedFieldObject& object) {
     switch (object.vaseContentType) {
         case 0:
@@ -93,6 +202,7 @@ std::wstring VaseContentText(const AdvancedFieldObject& object) {
     }
 }
 
+// 箭头白名单字段大于 32 时表示全部僵尸，否则按僵尸 ID 显示。
 std::wstring ArrowWhitelistText(const AdvancedFieldObject& object) {
     if (object.vaseZombieOrArrowWhitelist > 32) {
         return L"全部僵尸";
@@ -100,6 +210,7 @@ std::wstring ArrowWhitelistText(const AdvancedFieldObject& object) {
     return ZombieName(object.vaseZombieOrArrowWhitelist);
 }
 
+// 从高级放置区读取类型 03 的场地物品记录，并过滤禁用项和编辑器缓存项。
 std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
     const std::vector<std::uint8_t>& data) {
     std::vector<AdvancedFieldObject> result;
@@ -108,6 +219,7 @@ std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
          offset + kAdvancedPlacementRecordSize <= kAdvancedPlacementEnd;
          offset += kAdvancedPlacementRecordSize) {
         const std::uint8_t recordType = data[offset];
+        // 记录类型 0 表示后续高级放置记录为空，直接结束扫描。
         if (recordType == 0) {
             break;
         }
@@ -136,22 +248,218 @@ std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
     return result;
 }
 
+// 读取高级放置植物；+01 为 FF 的记录属于编辑器禁用项。
+std::vector<AdvancedPlant> ReadAdvancedPlants(
+    const std::vector<std::uint8_t>& data) {
+    std::vector<AdvancedPlant> result;
+    for (std::size_t offset = kAdvancedPlacementBegin;
+         offset + kAdvancedPlacementRecordSize <= data.size() &&
+         offset + kAdvancedPlacementRecordSize <= kAdvancedPlacementEnd;
+         offset += kAdvancedPlacementRecordSize) {
+        // 类型 0 结束；类型 01 是植物，+01=FF 是编辑器禁用项。
+        if (data[offset] == 0) break;
+        if (data[offset] != 1 || data[offset + 1] == 0xFF) continue;
+        result.push_back({
+            data[offset + 1], data[offset + 2], data[offset + 3],
+            ReadDword(data, offset + 0x04),
+            static_cast<std::int32_t>(ReadDword(data, offset + 0x08)),
+            static_cast<std::int32_t>(ReadDword(data, offset + 0x0C)),
+            data[offset + 0x10], data[offset + 0x11],
+            data[offset + 0x12], data[offset + 0x13],
+            ReadDword(data, offset + 0x14),
+            ReadDword(data, offset + 0x20),
+            data[offset + 0x25],
+            ReadDword(data, offset + 0x28),
+            ReadDword(data, offset + 0x2C),
+        });
+    }
+    return result;
+}
+
+// 读取高级放置僵尸，保留原始 FLOAT X 坐标供生成后回写。
+std::vector<AdvancedZombie> ReadAdvancedZombies(
+    const std::vector<std::uint8_t>& data) {
+    std::vector<AdvancedZombie> result;
+    for (std::size_t offset = kAdvancedPlacementBegin;
+         offset + kAdvancedPlacementRecordSize <= data.size() &&
+         offset + kAdvancedPlacementRecordSize <= kAdvancedPlacementEnd;
+         offset += kAdvancedPlacementRecordSize) {
+        // 类型 0 结束；类型 02 是僵尸，+01=FF 是编辑器禁用项。
+        if (data[offset] == 0) break;
+        if (data[offset] != 2 || data[offset + 1] == 0xFF) continue;
+        result.push_back({
+            data[offset + 1], data[offset + 2], data[offset + 3],
+            ReadDword(data, offset + 0x04),
+            ReadFloat(data, offset + 0x08),
+            ReadDword(data, offset + 0x0C),
+            data[offset + 0x10], data[offset + 0x11],
+            data[offset + 0x12], data[offset + 0x13],
+            ReadDword(data, offset + 0x14),
+            ReadDword(data, offset + 0x18),
+            ReadDword(data, offset + 0x1C),
+            ReadDword(data, offset + 0x20),
+            ReadDword(data, offset + 0x24),
+            ReadDword(data, offset + 0x28),
+            ReadDword(data, offset + 0x2C),
+            data[offset + 0x30], data[offset + 0x31],
+            data[offset + 0x32], data[offset + 0x33],
+            data[offset + 0x34], data[offset + 0x35],
+        });
+    }
+    return result;
+}
+
+// 普通输出中追加植物的非默认高级属性说明。
+void AppendPlantProperties(
+    std::wostringstream& output,
+    const AdvancedPlant& plant) {
+    std::vector<std::wstring> properties;
+    if (plant.invisible != 0) {
+        properties.emplace_back(
+            L"隐形判定:" + NumberText(plant.invisible));
+    }
+    if (plant.invincible == 1) properties.emplace_back(L"无敌");
+    if (plant.reverse == 1) properties.emplace_back(L"反向");
+    if (plant.flattened != 0) {
+        properties.emplace_back(
+            plant.flattened == 2 ? L"战术压扁" : L"压扁");
+    }
+    if (plant.wsad == 1) properties.emplace_back(L"允许WSAD移动");
+    if (plant.protectedFlag == 1) properties.emplace_back(L"需要保护");
+    if (plant.bodyHp != 0) {
+        properties.emplace_back(L"本体血量:" + NumberText(plant.bodyHp));
+    }
+    if (plant.propertyTimer != 0) {
+        properties.emplace_back(
+            L"属性倒计时:" + NumberText(plant.propertyTimer));
+    }
+    if (plant.hiddenFlag3 != 0) {
+        properties.emplace_back(
+            L"隐藏判定3:" + NumberText(plant.hiddenFlag3));
+    }
+    if (plant.hiddenFlag1 != 0) {
+        properties.emplace_back(
+            L"隐藏判定1:" + NumberText(plant.hiddenFlag1));
+    }
+    if (plant.hiddenFlag2 != 0) {
+        properties.emplace_back(
+            L"隐藏判定2:" + NumberText(plant.hiddenFlag2));
+    }
+    if (properties.empty()) return;
+    output << L" (";
+    for (std::size_t index = 0; index < properties.size(); ++index) {
+        if (index != 0) output << L"/";
+        output << properties[index];
+    }
+    output << L")";
+}
+
+// 普通输出中追加僵尸的非默认高级属性说明。
+void AppendZombieProperties(
+    std::wostringstream& output,
+    const AdvancedZombie& zombie) {
+    std::vector<std::wstring> properties;
+    if (zombie.invisible != 0) {
+        properties.emplace_back(
+            L"隐形判定:" + NumberText(zombie.invisible));
+    }
+    if (zombie.charmed == 1) properties.emplace_back(L"魅惑");
+    if (zombie.charmed >= 2) properties.emplace_back(L"反向不魅惑");
+    if (zombie.reverse == 1) properties.emplace_back(L"反向");
+    if (zombie.elite == 1) properties.emplace_back(L"精英");
+    if (zombie.advancedCharm == 1) properties.emplace_back(L"高级魅惑");
+    if (zombie.minerSmart >= 10) properties.emplace_back(L"矿工不聪明");
+    if (zombie.bodyHp != 0) {
+        properties.emplace_back(L"本体血量:" + NumberText(zombie.bodyHp));
+    }
+    if (zombie.accessory1Hp != 0) {
+        properties.emplace_back(
+            L"一类饰品血量:" + NumberText(zombie.accessory1Hp));
+    }
+    if (zombie.accessory2Hp != 0) {
+        properties.emplace_back(
+            L"二类饰品血量:" + NumberText(zombie.accessory2Hp));
+    }
+    if (zombie.propertyTimer != 0) {
+        properties.emplace_back(
+            L"属性倒计时:" + NumberText(zombie.propertyTimer));
+    }
+    if (zombie.balloonHp != 0) {
+        properties.emplace_back(L"气球血量:" + NumberText(zombie.balloonHp));
+    }
+    if (zombie.butterTimer != 0) {
+        properties.emplace_back(
+            L"黄油倒计时:" + NumberText(zombie.butterTimer));
+    }
+    if (zombie.freezeTimer != 0) {
+        properties.emplace_back(
+            L"冻结倒计时:" + NumberText(zombie.freezeTimer));
+    }
+    if (zombie.moveMode != 0) {
+        properties.emplace_back(L"移动方式:" + NumberText(zombie.moveMode));
+    }
+    if (zombie.noSpawnEffect != 0) properties.emplace_back(L"不产生出场特效");
+    if (zombie.protectedFlag == 1) properties.emplace_back(L"需要保护");
+    if (zombie.invincible == 1) properties.emplace_back(L"无敌");
+    if (zombie.lostProtectRounds != 0) {
+        properties.emplace_back(
+            L"丢失保护轮数:" + NumberText(zombie.lostProtectRounds));
+    }
+    if (zombie.lostGodRounds != 0) {
+        properties.emplace_back(
+            L"丢失无敌轮数:" + NumberText(zombie.lostGodRounds));
+    }
+    if (properties.empty()) return;
+    output << L" (";
+    for (std::size_t index = 0; index < properties.size(); ++index) {
+        if (index != 0) output << L"/";
+        output << properties[index];
+    }
+    output << L")";
+}
+
+// 汇总高级放置植物、僵尸和场地物品的普通文本，按波数分组显示。
 std::wstring BuildNormalText(
-    const std::vector<AdvancedFieldObject>& objects) {
-    if (objects.empty()) {
+    const std::vector<AdvancedPlant>& plants,
+    const std::vector<AdvancedZombie>& zombies,
+    const std::vector<AdvancedFieldObject>& objects,
+    std::uint32_t scene) {
+    if (plants.empty() && zombies.empty() && objects.empty()) {
         return {};
     }
 
-    std::map<std::uint8_t, std::vector<const AdvancedFieldObject*>> byWave;
-    for (const auto& object : objects) {
-        byWave[object.wave].push_back(&object);
-    }
+    std::map<std::uint8_t, bool> waves;
+    for (const auto& plant : plants) waves[plant.wave] = true;
+    for (const auto& zombie : zombies) waves[zombie.wave] = true;
+    for (const auto& object : objects) waves[object.wave] = true;
 
     std::wostringstream output;
     output << L"\r\n高级放置相关 :\r\n";
-    for (const auto& [wave, waveObjects] : byWave) {
+    for (const auto& [wave, unused] : waves) {
         output << L"第" << static_cast<std::uint32_t>(wave) << L"波 :\r\n";
-        for (const auto* object : waveObjects) {
+        // 同一波固定按植物、僵尸、场地物品的优先级显示。
+        for (const auto& plant : plants) {
+            if (plant.wave != wave) continue;
+            const std::int32_t column = ColumnFromX(plant.x);
+            const std::int32_t row =
+                RowFromCoordinates(scene, plant.x, plant.y);
+            output << row + 1 << L"行" << column + 1
+                   << L"列 放置:" << PlantName(plant.plantId);
+            AppendPlantProperties(output, plant);
+            output << L"\r\n";
+        }
+        for (const auto& zombie : zombies) {
+            if (zombie.wave != wave) continue;
+            const auto x = static_cast<std::int32_t>(std::lround(zombie.x));
+            const std::int32_t column = ColumnFromX(x);
+            output << zombie.row + 1 << L"行" << column + 1
+                   << L"列 放置:" << ZombieName(zombie.zombieId);
+            AppendZombieProperties(output, zombie);
+            output << L"\r\n";
+        }
+        for (const auto& objectValue : objects) {
+            if (objectValue.wave != wave) continue;
+            const auto* object = &objectValue;
             output << object->row + 1 << L"行" << object->column + 1 << L"列 放置:";
             const bool isForbidden =
                 object->objectType == 2 && object->forbiddenMarker == 1437;
@@ -177,6 +485,7 @@ std::wstring BuildNormalText(
     return output.str();
 }
 
+// 生成墓碑的开发者汇编片段。
 void AppendGraveCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -186,6 +495,7 @@ void AppendGraveCall(
     output << L"call 0082C3CB\r\npopad\r\n";
 }
 
+// 生成弹坑的开发者汇编片段，第三个参数为弹坑消失倒计时。
 void AppendCraterCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -196,6 +506,7 @@ void AppendCraterCall(
     output << L"call 0082C3A3\r\npopad\r\n";
 }
 
+// 生成禁区的开发者汇编片段；禁区由 GridItemType=2 且 forbiddenMarker=1437 特判得到。
 void AppendForbiddenCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -205,6 +516,7 @@ void AppendForbiddenCall(
     output << L"call 008DA500\r\npopad\r\n";
 }
 
+// 生成梯子的开发者汇编片段，调用 Board::AddALadder。
 void AppendLadderCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -215,6 +527,7 @@ void AppendLadderCall(
     output << L"call 00408F40\r\npopad\r\n";
 }
 
+// 生成白/黑传送门的开发者汇编片段，objectType 4/5 直接传给传送门 CALL。
 void AppendPortalCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -227,6 +540,7 @@ void AppendPortalCall(
     output << L"call 008F3040\r\npopad\r\n";
 }
 
+// 生成罐子的开发者汇编片段，根据内容类型拆分阳光、卡片和僵尸参数。
 void AppendVaseCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -252,6 +566,7 @@ void AppendVaseCall(
     output << L"call 0082C33B\r\npopad\r\n";
 }
 
+// 生成钉耙的开发者汇编片段，通过固定全局参数地址传入行列。
 void AppendRakeCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -261,6 +576,7 @@ void AppendRakeCall(
     output << L"call 007F8900\r\npopad\r\n";
 }
 
+// 生成方向箭头的开发者汇编片段，手动初始化 GridItem 结构字段。
 void AppendArrowCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -284,6 +600,7 @@ void AppendArrowCall(
            << L"\r\npopad\r\n";
 }
 
+// 单个场地物品分派入口：按类型选择具体 CALL，无法生成的类型只输出待补充备注。
 void AppendFieldObjectCall(
     std::wostringstream& output,
     const AdvancedFieldObject& object) {
@@ -310,6 +627,7 @@ void AppendFieldObjectCall(
     }
 }
 
+// 判断某个高级场地物品当前是否已有可靠生成逻辑。
 bool CanGenerateFieldObject(const AdvancedFieldObject& object) {
     if (object.objectType >= 1 && object.objectType <= 5) {
         return true;
@@ -319,6 +637,7 @@ bool CanGenerateFieldObject(const AdvancedFieldObject& object) {
 }
 
 // 多条记录共用一个分派循环，记录压缩为 0x0C 字节，避免重复生成完整 Call。
+// 多个场地物品共用的按波分派器，记录固定为 0x0C 字节以压缩重复 CALL。
 void AppendCompactFieldObjectDispatcher(
     std::wostringstream& output,
     const std::vector<AdvancedFieldObject>& objects) {
@@ -491,6 +810,7 @@ void AppendCompactFieldObjectDispatcher(
     output << L"WaveFieldObjectCallDone:\r\n";
 }
 
+// 输出场地物品紧凑数据表；禁区用内部类型 0x12 与普通弹坑区分。
 void AppendCompactFieldObjectData(
     std::wostringstream& output,
     const std::vector<AdvancedFieldObject>& objects) {
@@ -535,7 +855,8 @@ void AppendCompactFieldObjectData(
     }
 }
 
-std::wstring BuildDeveloperText(
+// 生成高级场地物品开发者汇编；单条直接生成，多条使用紧凑分派循环。
+std::wstring BuildFieldDeveloperText(
     const std::vector<AdvancedFieldObject>& objects) {
     std::vector<AdvancedFieldObject> generatedObjects;
     std::copy_if(
@@ -549,7 +870,7 @@ std::wstring BuildDeveloperText(
 
     std::wostringstream output;
     output << L"\r\n// 高级放置场地物品按波生成\r\n";
-    output << L"WaveForCall:\r\n";
+    output << L"AdvancedFieldObjectWaveCall:\r\n";
     output << L"pushad\r\n";
     output << L"mov eax,[006A9EC0]\r\n";
     output << L"mov eax,[eax+768]\r\n";
@@ -572,14 +893,545 @@ std::wstring BuildDeveloperText(
     return output.str();
 }
 
+// 生成单条高级放置植物。严格保留内部植物 CALL 的参数顺序和保护方式。
+// 生成单条高级植物开发者汇编；非 0 属性才写入，反向判定始终按记录恢复。
+void AppendAdvancedPlantCall(
+    std::wostringstream& output,
+    const AdvancedPlant& plant,
+    std::uint32_t scene) {
+    const std::int32_t column = ColumnFromX(plant.x);
+    const std::int32_t row = RowFromCoordinates(scene, plant.x, plant.y);
+    output << L"pushad\r\n";
+    output << L"push #-1 //是否为模仿者[该段默认]\r\n";
+    output << L"push #" << plant.plantId << L" //植物类型\r\n";
+    output << L"mov eax,#" << row << L" //行\r\n";
+    output << L"push #" << column << L" //列\r\n";
+    output << L"mov ecx,[006A9EC0] //请勿修改该段\r\n";
+    output << L"mov ecx,[ecx+768] //请勿修改该段\r\n";
+    output << L"push ecx //请勿修改该段\r\n";
+    output << L"call 0040D120\r\n";
+    output << L"mov dword ptr [eax+08],#" << plant.x << L" //X坐标\r\n";
+    output << L"mov dword ptr [eax+0C],#" << plant.y << L" //Y坐标\r\n";
+    if (plant.invisible != 0) {
+        output << L"mov byte ptr [eax+18],#"
+               << static_cast<std::uint32_t>(plant.invisible)
+               << L" //隐形判定\r\n";
+    }
+    if (plant.invincible != 0) {
+        output << L"mov byte ptr [eax+154],#"
+               << static_cast<std::uint32_t>(plant.invincible)
+               << L" //无敌判定\r\n";
+    }
+    output << L"mov byte ptr [eax+150],#"
+           << static_cast<std::uint32_t>(plant.reverse)
+           << L" //反向判定\r\n";
+    if (plant.flattened != 0) {
+        output << L"mov byte ptr [eax+142],#"
+               << static_cast<std::uint32_t>(plant.flattened)
+               << L" //压扁判定\r\n";
+    }
+    if (plant.wsad != 0) {
+        output << L"mov byte ptr [eax+155],#"
+               << static_cast<std::uint32_t>(plant.wsad)
+               << L" //WSAD判定\r\n";
+    }
+    if (plant.protectedFlag != 0) {
+        output << L"mov byte ptr [eax+153],#"
+               << static_cast<std::uint32_t>(plant.protectedFlag)
+               << L" //保护判定\r\n";
+    }
+    if (plant.bodyHp != 0) {
+        output << L"mov dword ptr [eax+40],#" << plant.bodyHp
+               << L" //本体血量\r\n";
+    }
+    if (plant.propertyTimer != 0) {
+        output << L"mov dword ptr [eax+5C],#" << plant.propertyTimer
+               << L" //属性倒计时\r\n";
+    }
+    if (plant.hiddenFlag3 != 0) {
+        output << L"mov byte ptr [eax+160],#"
+               << static_cast<std::uint32_t>(plant.hiddenFlag3)
+               << L" //隐藏判定3\r\n";
+    }
+    if (plant.hiddenFlag1 != 0) {
+        output << L"mov dword ptr [eax+D8],#" << plant.hiddenFlag1
+               << L" //隐藏判定1\r\n";
+    }
+    if (plant.hiddenFlag2 != 0) {
+        output << L"mov dword ptr [eax+100],#" << plant.hiddenFlag2
+               << L" //隐藏判定2\r\n";
+    }
+    output << L"popad\r\n";
+}
+
+// 生成单条高级放置僵尸；CALL 后从 00700078 获取刚生成僵尸的指针。
+// 生成单条高级僵尸开发者汇编；CALL 后从 00700078 获取刚生成僵尸指针并写回属性。
+void AppendAdvancedZombieCall(
+    std::wostringstream& output,
+    const AdvancedZombie& zombie) {
+    const std::int32_t x = static_cast<std::int32_t>(std::lround(zombie.x));
+    const std::int32_t column = ColumnFromX(x);
+    output << L"pushad\r\n";
+    output << L"mov ecx,[006A9EC0]\r\n";
+    output << L"mov ecx,[ecx+768]\r\n";
+    output << L"mov ecx,[ecx+160]\r\n";
+    output << L"mov eax,#" << zombie.row << L" //行\r\n";
+    output << L"push #" << column << L" //列\r\n";
+    output << L"push #" << zombie.zombieId << L" //僵尸类型\r\n";
+    output << L"call 0042A0F0\r\n";
+    output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
+    output << L"mov dword ptr [eax+2C]," << HexDword(FloatBits(zombie.x))
+           << L" //X坐标(FLOAT)\r\n";
+    if (zombie.invisible != 0) {
+        output << L"mov byte ptr [eax+18],#"
+               << static_cast<std::uint32_t>(zombie.invisible)
+               << L" //隐形判定\r\n";
+    }
+    if (zombie.charmed != 0) {
+        output << L"mov byte ptr [eax+B8],#"
+               << static_cast<std::uint32_t>(zombie.charmed)
+               << L" //魅惑判定\r\n";
+    }
+    output << L"mov byte ptr [eax+160],#"
+           << static_cast<std::uint32_t>(zombie.reverse)
+           << L" //反向判定\r\n";
+    if (zombie.elite != 0) {
+        output << L"mov byte ptr [eax+128],#"
+               << static_cast<std::uint32_t>(zombie.elite)
+               << L" //精英判定\r\n";
+    }
+    if (zombie.advancedCharm != 0) {
+        output << L"mov byte ptr [eax+161],#"
+               << static_cast<std::uint32_t>(zombie.advancedCharm)
+               << L" //高级魅惑判定\r\n";
+    }
+    if (zombie.minerSmart != 0) {
+        output << L"mov byte ptr [eax+174],#"
+               << static_cast<std::uint32_t>(zombie.minerSmart)
+               << L" //矿工聪明判定\r\n";
+    }
+    const std::pair<std::uint32_t, std::uint32_t> dwords[] = {
+        {0xC8, zombie.bodyHp}, {0xD0, zombie.accessory1Hp},
+        {0xDC, zombie.accessory2Hp}, {0x68, zombie.propertyTimer},
+        {0xE4, zombie.balloonHp}, {0xB0, zombie.butterTimer},
+        {0xB4, zombie.freezeTimer},
+    };
+    for (const auto& [offset, value] : dwords) {
+        if (value != 0) {
+            output << L"mov dword ptr [eax+" << std::uppercase << std::hex
+                   << offset << std::dec << L"],#" << value
+                   << L" //高级放置属性\r\n";
+        }
+    }
+    if (zombie.moveMode != 0) {
+        output << L"mov byte ptr [eax+189],#"
+               << static_cast<std::uint32_t>(zombie.moveMode)
+               << L" //移动方式\r\n";
+    }
+    if (zombie.noSpawnEffect != 0) {
+        output << L"mov byte ptr [eax+18A],#"
+               << static_cast<std::uint32_t>(zombie.noSpawnEffect)
+               << L" //是否产生特效\r\n";
+    }
+    if (zombie.protectedFlag != 0) {
+        output << L"mov byte ptr [eax+18B],#"
+               << static_cast<std::uint32_t>(zombie.protectedFlag)
+               << L" //保护判定\r\n";
+    }
+    if (zombie.invincible != 0) {
+        output << L"mov byte ptr [eax+18C],#"
+               << static_cast<std::uint32_t>(zombie.invincible)
+               << L" //无敌判定\r\n";
+    }
+    if (zombie.lostProtectRounds != 0) {
+        output << L"mov byte ptr [eax+191],#"
+               << static_cast<std::uint32_t>(zombie.lostProtectRounds)
+               << L" //丢失保护轮数\r\n";
+    }
+    if (zombie.lostGodRounds != 0) {
+        output << L"mov byte ptr [eax+192],#"
+               << static_cast<std::uint32_t>(zombie.lostGodRounds)
+               << L" //丢失无敌轮数\r\n";
+    }
+    output << L"popad\r\n";
+}
+
+// 多条植物共用一次内部植物 CALL。
+// 记录采用“核心字段 + 可变修改表”：
+// - 核心字段保留波数、类型、行列、反向、X/Y，这些是生成植物和复原位置必须写入的值。
+// - 其它属性仅在非 0 时加入修改表，避免把默认值 0 重复写入目标对象。
+// - 修改表用目标偏移 + 值保存，运行时通过 [eax+ebx] 写入刚生成的植物指针。
+void AppendCompactPlantDispatcher(
+    std::wostringstream& output,
+    const std::vector<AdvancedPlant>& plants,
+    std::uint32_t scene) {
+    output << L"pushad\r\n";
+    output << L"mov ebx,[006A9EC0]\r\nmov ebx,[ebx+768]\r\n";
+    output << L"mov ebx,[ebx+557C] //当前波\r\n";
+    output << L"mov esi,AdvancedPlantCallData\r\n";
+    output << L"AdvancedPlantCallLoop:\r\n";
+    output << L"cmp esi,AdvancedPlantCallDataEnd\r\n";
+    output << L"jae AdvancedPlantCallDone\r\n";
+    output << L"movzx eax,byte ptr [esi] //记录波数\r\ncmp eax,ebx\r\n";
+    output << L"jne AdvancedPlantCallNext\r\n";
+    output << L"// 生成一株高级放置植物\r\npushad\r\n";
+    output << L"mov edi,esi //保存当前记录指针\r\n";
+    output << L"// 植物记录格式：wave,id,row,column,reverse,byteCount,dwordCount,x,y,mods...\r\n";
+    output << L"push #-1 //是否为模仿者[该段默认]\r\n";
+    output << L"movzx eax,byte ptr [edi+1]\r\npush eax //植物类型\r\n";
+    output << L"movzx eax,byte ptr [edi+2] //行\r\n";
+    output << L"movzx ecx,byte ptr [edi+3]\r\npush ecx //列\r\n";
+    output << L"mov ecx,[006A9EC0] //请勿修改该段\r\n";
+    output << L"mov ecx,[ecx+768] //请勿修改该段\r\n";
+    output << L"push ecx //请勿修改该段\r\n";
+    output << L"call 0040D120\r\n";
+    output << L"mov ecx,[edi+07]\r\nmov [eax+08],ecx //X坐标\r\n";
+    output << L"mov ecx,[edi+0B]\r\nmov [eax+0C],ecx //Y坐标\r\n";
+    output << L"mov cl,[edi+04]\r\nmov [eax+150],cl //反向判定\r\n";
+    output << L"lea ecx,[edi+0F] //byte修改表起点，单项=WORD偏移+BYTE值\r\n";
+    output << L"movzx ebp,byte ptr [edi+05] //byte修改数量\r\n";
+    output << L"AdvancedPlantByteModifyLoop:\r\n";
+    output << L"test ebp,ebp\r\nje AdvancedPlantDwordModifyBegin\r\n";
+    output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
+    output << L"mov dl,[ecx+2] //目标值\r\n";
+    output << L"mov [eax+ebx],dl\r\n";
+    output << L"add ecx,03\r\n";
+    output << L"dec ebp\r\n";
+    output << L"jmp AdvancedPlantByteModifyLoop\r\n";
+    output << L"AdvancedPlantDwordModifyBegin:\r\n";
+    output << L"// dword修改表紧跟在byte修改表后，单项=WORD偏移+DWORD值\r\n";
+    output << L"movzx ebp,byte ptr [edi+06] //dword修改数量\r\n";
+    output << L"AdvancedPlantDwordModifyLoop:\r\n";
+    output << L"test ebp,ebp\r\nje AdvancedPlantRecordDone\r\n";
+    output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
+    output << L"mov edx,[ecx+2] //目标值\r\n";
+    output << L"mov [eax+ebx],edx\r\n";
+    output << L"add ecx,06\r\n";
+    output << L"dec ebp\r\n";
+    output << L"jmp AdvancedPlantDwordModifyLoop\r\n";
+    output << L"AdvancedPlantRecordDone:\r\npopad\r\n";
+    output << L"AdvancedPlantCallNext:\r\n";
+    output << L"movzx eax,byte ptr [esi+05]\r\n";
+    output << L"lea eax,[eax+eax*2] //byte修改表长度=count*3\r\n";
+    output << L"movzx ecx,byte ptr [esi+06]\r\n";
+    output << L"lea ecx,[ecx+ecx*2]\r\n";
+    output << L"lea ecx,[ecx+ecx] //dword修改表长度=count*6\r\n";
+    output << L"add esi,0F\r\nadd esi,eax\r\nadd esi,ecx\r\n";
+    output << L"jmp AdvancedPlantCallLoop\r\n";
+    output << L"AdvancedPlantCallDone:\r\npopad\r\nret\r\n";
+
+    output << L"AdvancedPlantCallData:\r\n";
+    for (const auto& plant : plants) {
+        const std::int32_t column = ColumnFromX(plant.x);
+        const std::int32_t row =
+            RowFromCoordinates(scene, plant.x, plant.y);
+        // 除类型、位置和反向外，植物属性为 0 时视为默认值，不写入修改表。
+        std::vector<std::uint8_t> byteModifiers;
+        std::vector<std::uint8_t> dwordModifiers;
+        if (plant.invisible != 0) {
+            AppendByteModifier(byteModifiers, 0x18, plant.invisible);
+        }
+        if (plant.invincible != 0) {
+            AppendByteModifier(byteModifiers, 0x154, plant.invincible);
+        }
+        if (plant.flattened != 0) {
+            AppendByteModifier(byteModifiers, 0x142, plant.flattened);
+        }
+        if (plant.wsad != 0) {
+            AppendByteModifier(byteModifiers, 0x155, plant.wsad);
+        }
+        if (plant.protectedFlag != 0) {
+            AppendByteModifier(byteModifiers, 0x153, plant.protectedFlag);
+        }
+        if (plant.hiddenFlag3 != 0) {
+            AppendByteModifier(byteModifiers, 0x160, plant.hiddenFlag3);
+        }
+        if (plant.bodyHp != 0) {
+            AppendDwordModifier(dwordModifiers, 0x40, plant.bodyHp);
+        }
+        if (plant.propertyTimer != 0) {
+            AppendDwordModifier(dwordModifiers, 0x5C, plant.propertyTimer);
+        }
+        if (plant.hiddenFlag1 != 0) {
+            AppendDwordModifier(dwordModifiers, 0xD8, plant.hiddenFlag1);
+        }
+        if (plant.hiddenFlag2 != 0) {
+            AppendDwordModifier(dwordModifiers, 0x100, plant.hiddenFlag2);
+        }
+        std::vector<std::uint8_t> record = {
+            plant.wave,
+            static_cast<std::uint8_t>(plant.plantId),
+            static_cast<std::uint8_t>(row),
+            static_cast<std::uint8_t>(column),
+            plant.reverse,
+            static_cast<std::uint8_t>(byteModifiers.size() / 3),
+            static_cast<std::uint8_t>(dwordModifiers.size() / 6),
+        };
+        AppendDwordBytes(record, static_cast<std::uint32_t>(plant.x));
+        AppendDwordBytes(record, static_cast<std::uint32_t>(plant.y));
+        record.insert(record.end(), byteModifiers.begin(), byteModifiers.end());
+        record.insert(
+            record.end(), dwordModifiers.begin(), dwordModifiers.end());
+        AppendByteRecord(
+            output,
+            record,
+            L"第" + NumberText(plant.wave) + L"波 " +
+                PlantName(plant.plantId));
+    }
+    output << L"AdvancedPlantCallDataEnd:\r\n";
+}
+
+// 多条僵尸共用一次僵尸 CALL。
+// 与植物相同，类型、行列、X、反向作为核心字段，其余非 0 属性进入可变修改表。
+void AppendCompactZombieDispatcher(
+    std::wostringstream& output,
+    const std::vector<AdvancedZombie>& zombies) {
+    output << L"pushad\r\n";
+    output << L"mov ebx,[006A9EC0]\r\nmov ebx,[ebx+768]\r\n";
+    output << L"mov ebx,[ebx+557C] //当前波\r\n";
+    output << L"mov esi,AdvancedZombieCallData\r\n";
+    output << L"AdvancedZombieCallLoop:\r\n";
+    output << L"cmp esi,AdvancedZombieCallDataEnd\r\n";
+    output << L"jae AdvancedZombieCallDone\r\n";
+    output << L"movzx eax,byte ptr [esi]\r\ncmp eax,ebx\r\n";
+    output << L"jne AdvancedZombieCallNext\r\n";
+    output << L"// 生成一只高级放置僵尸\r\npushad\r\n";
+    output << L"mov edi,esi //保存当前记录指针\r\n";
+    output << L"// 僵尸记录格式：wave,id,row,column,reverse,byteCount,dwordCount,floatX,mods...\r\n";
+    output << L"mov ecx,[006A9EC0]\r\nmov ecx,[ecx+768]\r\n";
+    output << L"mov ecx,[ecx+160]\r\n";
+    output << L"movzx eax,byte ptr [edi+2] //行\r\n";
+    output << L"movzx edx,byte ptr [edi+3]\r\npush edx //列\r\n";
+    output << L"movzx edx,byte ptr [edi+1]\r\npush edx //僵尸类型\r\n";
+    output << L"call 0042A0F0\r\n";
+    output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
+    output << L"mov edx,[edi+07]\r\nmov [eax+2C],edx //X坐标(FLOAT)\r\n";
+    output << L"mov dl,[edi+04]\r\nmov [eax+160],dl //反向判定\r\n";
+    output << L"lea ecx,[edi+0B] //byte修改表起点，单项=WORD偏移+BYTE值\r\n";
+    output << L"movzx ebp,byte ptr [edi+05] //byte修改数量\r\n";
+    output << L"AdvancedZombieByteModifyLoop:\r\n";
+    output << L"test ebp,ebp\r\nje AdvancedZombieDwordModifyBegin\r\n";
+    output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
+    output << L"mov dl,[ecx+2] //目标值\r\n";
+    output << L"mov [eax+ebx],dl\r\n";
+    output << L"add ecx,03\r\n";
+    output << L"dec ebp\r\n";
+    output << L"jmp AdvancedZombieByteModifyLoop\r\n";
+    output << L"AdvancedZombieDwordModifyBegin:\r\n";
+    output << L"// dword修改表紧跟在byte修改表后，单项=WORD偏移+DWORD值\r\n";
+    output << L"movzx ebp,byte ptr [edi+06] //dword修改数量\r\n";
+    output << L"AdvancedZombieDwordModifyLoop:\r\n";
+    output << L"test ebp,ebp\r\nje AdvancedZombieRecordDone\r\n";
+    output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
+    output << L"mov edx,[ecx+2] //目标值\r\n";
+    output << L"mov [eax+ebx],edx\r\n";
+    output << L"add ecx,06\r\n";
+    output << L"dec ebp\r\n";
+    output << L"jmp AdvancedZombieDwordModifyLoop\r\n";
+    output << L"AdvancedZombieRecordDone:\r\n";
+    output << L"popad\r\n";
+    output << L"AdvancedZombieCallNext:\r\n";
+    output << L"movzx eax,byte ptr [esi+05]\r\n";
+    output << L"lea eax,[eax+eax*2] //byte修改表长度=count*3\r\n";
+    output << L"movzx ecx,byte ptr [esi+06]\r\n";
+    output << L"lea ecx,[ecx+ecx*2]\r\n";
+    output << L"lea ecx,[ecx+ecx] //dword修改表长度=count*6\r\n";
+    output << L"add esi,0B\r\nadd esi,eax\r\nadd esi,ecx\r\n";
+    output << L"jmp AdvancedZombieCallLoop\r\n";
+    output << L"AdvancedZombieCallDone:\r\npopad\r\nret\r\n";
+
+    output << L"AdvancedZombieCallData:\r\n";
+    for (const auto& zombie : zombies) {
+        const auto x = static_cast<std::int32_t>(std::lround(zombie.x));
+        const std::int32_t column = ColumnFromX(x);
+        // 除类型、行列、X和反向外，僵尸属性为 0 时视为默认值，不写入修改表。
+        std::vector<std::uint8_t> byteModifiers;
+        std::vector<std::uint8_t> dwordModifiers;
+        if (zombie.invisible != 0) {
+            AppendByteModifier(byteModifiers, 0x18, zombie.invisible);
+        }
+        if (zombie.charmed != 0) {
+            AppendByteModifier(byteModifiers, 0xB8, zombie.charmed);
+        }
+        if (zombie.elite != 0) {
+            AppendByteModifier(byteModifiers, 0x128, zombie.elite);
+        }
+        if (zombie.advancedCharm != 0) {
+            AppendByteModifier(byteModifiers, 0x161, zombie.advancedCharm);
+        }
+        if (zombie.minerSmart != 0) {
+            AppendByteModifier(byteModifiers, 0x174, zombie.minerSmart);
+        }
+        if (zombie.moveMode != 0) {
+            AppendByteModifier(byteModifiers, 0x189, zombie.moveMode);
+        }
+        if (zombie.noSpawnEffect != 0) {
+            AppendByteModifier(byteModifiers, 0x18A, zombie.noSpawnEffect);
+        }
+        if (zombie.protectedFlag != 0) {
+            AppendByteModifier(byteModifiers, 0x18B, zombie.protectedFlag);
+        }
+        if (zombie.invincible != 0) {
+            AppendByteModifier(byteModifiers, 0x18C, zombie.invincible);
+        }
+        if (zombie.lostProtectRounds != 0) {
+            AppendByteModifier(byteModifiers, 0x191, zombie.lostProtectRounds);
+        }
+        if (zombie.lostGodRounds != 0) {
+            AppendByteModifier(byteModifiers, 0x192, zombie.lostGodRounds);
+        }
+        if (zombie.bodyHp != 0) {
+            AppendDwordModifier(dwordModifiers, 0xC8, zombie.bodyHp);
+        }
+        if (zombie.accessory1Hp != 0) {
+            AppendDwordModifier(dwordModifiers, 0xD0, zombie.accessory1Hp);
+        }
+        if (zombie.accessory2Hp != 0) {
+            AppendDwordModifier(dwordModifiers, 0xDC, zombie.accessory2Hp);
+        }
+        if (zombie.propertyTimer != 0) {
+            AppendDwordModifier(dwordModifiers, 0x68, zombie.propertyTimer);
+        }
+        if (zombie.balloonHp != 0) {
+            AppendDwordModifier(dwordModifiers, 0xE4, zombie.balloonHp);
+        }
+        if (zombie.butterTimer != 0) {
+            AppendDwordModifier(dwordModifiers, 0xB0, zombie.butterTimer);
+        }
+        if (zombie.freezeTimer != 0) {
+            AppendDwordModifier(dwordModifiers, 0xB4, zombie.freezeTimer);
+        }
+        std::vector<std::uint8_t> record = {
+            zombie.wave,
+            static_cast<std::uint8_t>(zombie.zombieId),
+            static_cast<std::uint8_t>(zombie.row),
+            static_cast<std::uint8_t>(column),
+            zombie.reverse,
+            static_cast<std::uint8_t>(byteModifiers.size() / 3),
+            static_cast<std::uint8_t>(dwordModifiers.size() / 6),
+        };
+        AppendDwordBytes(record, FloatBits(zombie.x));
+        record.insert(record.end(), byteModifiers.begin(), byteModifiers.end());
+        record.insert(
+            record.end(), dwordModifiers.begin(), dwordModifiers.end());
+        AppendByteRecord(
+            output,
+            record,
+            L"第" + NumberText(zombie.wave) + L"波 " +
+                ZombieName(zombie.zombieId));
+    }
+    output << L"AdvancedZombieCallDataEnd:\r\n";
+}
+
+// 生成高级植物按波调用入口；多条植物使用可变修改表压缩。
+std::wstring BuildPlantDeveloperText(
+    const std::vector<AdvancedPlant>& plants,
+    std::uint32_t scene) {
+    if (plants.empty()) return {};
+    if (plants.size() > 1) {
+        std::wostringstream output;
+        output << L"\r\nAdvancedPlantWaveCall:\r\n";
+        AppendCompactPlantDispatcher(output, plants, scene);
+        return output.str();
+    }
+    std::map<std::uint8_t, std::vector<const AdvancedPlant*>> byWave;
+    for (const auto& plant : plants) byWave[plant.wave].push_back(&plant);
+    std::wostringstream output;
+    output << L"\r\nAdvancedPlantWaveCall:\r\n";
+    output << L"mov edx,[006A9EC0]\r\nmov edx,[edx+768]\r\n";
+    output << L"mov edx,[edx+557C] //当前波\r\n";
+    std::size_t waveIndex = 0;
+    for (const auto& [wave, wavePlants] : byWave) {
+        output << L"cmp edx,#" << static_cast<std::uint32_t>(wave)
+               << L"\r\njne AdvancedPlantNextWave" << waveIndex << L"\r\n";
+        // 同波只比较一次波数，随后连续生成该波全部植物，减少重复判断代码。
+        for (const auto* plant : wavePlants) {
+            output << L"// 生成高级放置植物：" << PlantName(plant->plantId)
+                   << L"\r\n";
+            AppendAdvancedPlantCall(output, *plant, scene);
+        }
+        if (waveIndex + 1 < byWave.size()) {
+            output << L"jmp AdvancedPlantWaveDone\r\n";
+        }
+        output << L"AdvancedPlantNextWave" << waveIndex++ << L":\r\n";
+    }
+    output << L"AdvancedPlantWaveDone:\r\n";
+    output << L"ret\r\n";
+    return output.str();
+}
+
+// 生成高级僵尸按波调用入口；多条僵尸使用可变修改表压缩。
+std::wstring BuildZombieDeveloperText(
+    const std::vector<AdvancedZombie>& zombies) {
+    if (zombies.empty()) return {};
+    if (zombies.size() > 1) {
+        std::wostringstream output;
+        output << L"\r\nAdvancedZombieWaveCall:\r\n";
+        AppendCompactZombieDispatcher(output, zombies);
+        return output.str();
+    }
+    std::map<std::uint8_t, std::vector<const AdvancedZombie*>> byWave;
+    for (const auto& zombie : zombies) byWave[zombie.wave].push_back(&zombie);
+    std::wostringstream output;
+    output << L"\r\nAdvancedZombieWaveCall:\r\n";
+    output << L"mov edx,[006A9EC0]\r\nmov edx,[edx+768]\r\n";
+    output << L"mov edx,[edx+557C] //当前波\r\n";
+    std::size_t waveIndex = 0;
+    for (const auto& [wave, waveZombies] : byWave) {
+        output << L"cmp edx,#" << static_cast<std::uint32_t>(wave)
+               << L"\r\njne AdvancedZombieNextWave" << waveIndex << L"\r\n";
+        // 同波只比较一次波数，属性为默认值时不生成写入指令。
+        for (const auto* zombie : waveZombies) {
+            output << L"// 生成高级放置僵尸："
+                   << ZombieName(zombie->zombieId) << L"\r\n";
+            AppendAdvancedZombieCall(output, *zombie);
+        }
+        if (waveIndex + 1 < byWave.size()) {
+            output << L"jmp AdvancedZombieWaveDone\r\n";
+        }
+        output << L"AdvancedZombieNextWave" << waveIndex++ << L":\r\n";
+    }
+    output << L"AdvancedZombieWaveDone:\r\n";
+    output << L"ret\r\n";
+    return output.str();
+}
+
+// 汇总植物、僵尸、场地物品三个高级放置入口，生成统一 WaveForCall。
+std::wstring BuildDeveloperText(
+    const std::vector<AdvancedPlant>& plants,
+    const std::vector<AdvancedZombie>& zombies,
+    const std::vector<AdvancedFieldObject>& objects,
+    std::uint32_t scene) {
+    const std::wstring plantText = BuildPlantDeveloperText(plants, scene);
+    const std::wstring zombieText = BuildZombieDeveloperText(zombies);
+    const std::wstring fieldText = BuildFieldDeveloperText(objects);
+    if (plantText.empty() && zombieText.empty() && fieldText.empty()) return {};
+
+    std::wostringstream output;
+    output << L"\r\n// 高级放置按波生成总入口\r\nWaveForCall:\r\n";
+    if (!plantText.empty()) output << L"call AdvancedPlantWaveCall\r\n";
+    if (!zombieText.empty()) output << L"call AdvancedZombieWaveCall\r\n";
+    if (!fieldText.empty()) output << L"call AdvancedFieldObjectWaveCall\r\n";
+    output << L"ret\r\n";
+    output << plantText << zombieText << fieldText;
+    return output.str();
+}
+
 } // namespace
 
+// 高级放置模块总入口：读取记录、生成普通输出和开发者汇编输出。
 AdvancedPlacementOutput BuildAdvancedPlacementOutput(
     const std::vector<std::uint8_t>& data) {
     AdvancedPlacementOutput result;
+    const std::uint32_t scene = ReadDword(data, 0x86);
+    result.plants = ReadAdvancedPlants(data);
+    result.zombies = ReadAdvancedZombies(data);
     result.fieldObjects = ReadAdvancedFieldObjects(data);
-    result.normalText = BuildNormalText(result.fieldObjects);
-    result.developerText = BuildDeveloperText(result.fieldObjects);
+    result.normalText =
+        BuildNormalText(result.plants, result.zombies, result.fieldObjects, scene);
+    result.developerText =
+        BuildDeveloperText(
+            result.plants, result.zombies, result.fieldObjects, scene);
     return result;
 }
 

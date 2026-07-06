@@ -6,7 +6,53 @@
 
 namespace pvz {
 
-// 高级放置场地物品记录。当前只解析对象类型 03，其他高级放置类型后续补充。
+// 高级放置植物记录，对应 0x50 字节记录中的类型 01。
+struct AdvancedPlant {
+    std::uint8_t wave;
+    std::uint8_t invisible;
+    std::uint8_t invincible;
+    std::uint32_t plantId;
+    std::int32_t x;
+    std::int32_t y;
+    std::uint8_t reverse;
+    std::uint8_t flattened;
+    std::uint8_t wsad;
+    std::uint8_t protectedFlag;
+    std::uint32_t bodyHp;
+    std::uint32_t propertyTimer;
+    std::uint8_t hiddenFlag3;
+    std::uint32_t hiddenFlag1;
+    std::uint32_t hiddenFlag2;
+};
+
+// 高级放置僵尸记录，对应 0x50 字节记录中的类型 02。
+struct AdvancedZombie {
+    std::uint8_t wave;
+    std::uint8_t invisible;
+    std::uint8_t charmed;
+    std::uint32_t zombieId;
+    float x;
+    std::uint32_t row;
+    std::uint8_t reverse;
+    std::uint8_t elite;
+    std::uint8_t advancedCharm;
+    std::uint8_t minerSmart;
+    std::uint32_t bodyHp;
+    std::uint32_t accessory1Hp;
+    std::uint32_t accessory2Hp;
+    std::uint32_t propertyTimer;
+    std::uint32_t balloonHp;
+    std::uint32_t butterTimer;
+    std::uint32_t freezeTimer;
+    std::uint8_t moveMode;
+    std::uint8_t noSpawnEffect;
+    std::uint8_t protectedFlag;
+    std::uint8_t invincible;
+    std::uint8_t lostProtectRounds;
+    std::uint8_t lostGodRounds;
+};
+
+// 高级放置场地物品记录，对应 0x50 字节记录中的类型 03。
 struct AdvancedFieldObject {
     std::uint8_t wave;
     std::uint8_t vaseType;
@@ -23,6 +69,8 @@ struct AdvancedFieldObject {
 
 // 保存高级放置场地物品的普通说明与开发者按波 Call。
 struct AdvancedPlacementOutput {
+    std::vector<AdvancedPlant> plants;
+    std::vector<AdvancedZombie> zombies;
     std::vector<AdvancedFieldObject> fieldObjects;
     std::wstring normalText;
     std::wstring developerText;
