@@ -958,9 +958,29 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                     constexpr const wchar_t* arrowNames[] = {
                         L"向上箭头", L"向下箭头", L"向左箭头", L"向右箭头"
                     };
-                    output << L"//此处应该生成"
+                    output << L"// 生成"
                            << arrowNames[object.objectType - 13]
-                           << L" --- 预留代码\r\n";
+                           << L"\r\n";
+                    output << L"pushad\r\n";
+                    output << L"mov edx,[006A9EC0]\r\n";
+                    output << L"mov edx,[edx+768]\r\n";
+                    output << L"lea esi,[edx+11C]\r\n";
+                    output << L"call 0041E1C0\r\n";
+                    output << L"mov esi,eax\r\n";
+                    output << L"mov dword ptr [esi+08],#" << object.objectType
+                           << L" //箭头类型\r\n";
+                    output << L"mov dword ptr [esi+0C],#3 //固定值\r\n";
+                    output << L"mov dword ptr [esi+10],#" << column
+                           << L" //列数\r\n";
+                    output << L"mov dword ptr [esi+14],#" << row
+                           << L" //行数\r\n";
+                    output << L"mov eax,#" << row << L"\r\n";
+                    output << L"imul eax,eax,2710\r\n";
+                    output << L"add eax,49BB0\r\n";
+                    output << L"mov [esi+1C],eax //根据行数计算\r\n";
+                    output << L"mov dword ptr [esi+3C],#" << object.value
+                           << L" //白名单僵尸ID\r\n";
+                    output << L"popad\r\n";
                 } else {
                     output << L"pushad\r\n";
                     switch (object.objectType) {
@@ -1032,18 +1052,6 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                 }
             } else {
             output << L"// 开局布置罐子和场地物品：共用一个 Call 分派循环\r\n";
-            if (hasFieldObjectType(13)) {
-                output << L"//此处应该生成向上箭头 --- 预留代码\r\n";
-            }
-            if (hasFieldObjectType(14)) {
-                output << L"//此处应该生成向下箭头 --- 预留代码\r\n";
-            }
-            if (hasFieldObjectType(15)) {
-                output << L"//此处应该生成向左箭头 --- 预留代码\r\n";
-            }
-            if (hasFieldObjectType(16)) {
-                output << L"//此处应该生成向右箭头 --- 预留代码\r\n";
-            }
             output << L"mov esi,FieldObjectCallData\r\n";
             output << L"FieldObjectCallLoop:\r\n";
             output << L"cmp esi,FieldObjectCallDataEnd\r\n";
@@ -1070,6 +1078,13 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             if (hasFieldObjectType(8) || hasFieldObjectType(9)) {
                 output << L"cmp eax,08\r\nje FieldObjectCallPortal\r\n";
                 output << L"cmp eax,09\r\nje FieldObjectCallPortal\r\n";
+            }
+            if (hasFieldObjectType(13) || hasFieldObjectType(14) ||
+                hasFieldObjectType(15) || hasFieldObjectType(16)) {
+                output << L"cmp eax,0D\r\nje FieldObjectCallArrow\r\n";
+                output << L"cmp eax,0E\r\nje FieldObjectCallArrow\r\n";
+                output << L"cmp eax,0F\r\nje FieldObjectCallArrow\r\n";
+                output << L"cmp eax,10\r\nje FieldObjectCallArrow\r\n";
             }
             output << L"jmp FieldObjectCallNext\r\n";
 
@@ -1168,6 +1183,33 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                 output << L"movzx eax,byte ptr [esi+1]\r\npush eax //列\r\n";
                 output << L"mov eax,[esi+4]\r\nsub eax,04\r\npush eax //4蓝5黑\r\n";
                 output << L"call 008F3040\r\n";
+                output << L"popad\r\n";
+                output << L"jmp FieldObjectCallNext\r\n";
+            }
+            if (hasFieldObjectType(13) || hasFieldObjectType(14) ||
+                hasFieldObjectType(15) || hasFieldObjectType(16)) {
+                output << L"// 生成上下左右箭头\r\n";
+                output << L"FieldObjectCallArrow:\r\n";
+                output << L"pushad\r\n";
+                output << L"mov [FieldObjectArrowRecord],esi //保护当前场地物品记录指针\r\n";
+                output << L"mov edx,[006A9EC0]\r\n";
+                output << L"mov edx,[edx+768]\r\n";
+                output << L"lea esi,[edx+11C]\r\n";
+                output << L"call 0041E1C0\r\n";
+                output << L"mov esi,eax //eax为新建箭头的指针\r\n";
+                output << L"mov edi,[FieldObjectArrowRecord]\r\n";
+                output << L"mov eax,[edi+4]\r\n";
+                output << L"mov [esi+08],eax //箭头类型\r\n";
+                output << L"mov dword ptr [esi+0C],#3\r\n";
+                output << L"movzx eax,byte ptr [edi+1]\r\n";
+                output << L"mov [esi+10],eax //列数\r\n";
+                output << L"movzx eax,byte ptr [edi]\r\n";
+                output << L"mov [esi+14],eax //行数\r\n";
+                output << L"imul eax,eax,2710\r\n";
+                output << L"add eax,49BB0\r\n";
+                output << L"mov [esi+1C],eax\r\n";
+                output << L"mov eax,[edi+8]\r\n";
+                output << L"mov [esi+3C],eax //白名单僵尸ID\r\n";
                 output << L"popad\r\n";
                 output << L"jmp FieldObjectCallNext\r\n";
             }
@@ -1305,6 +1347,10 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                        << static_cast<std::uint32_t>(object.column) + 1 << L"列\r\n";
             }
             output << L"FieldObjectCallDataEnd:\r\n";
+            if (hasFieldObjectType(13) || hasFieldObjectType(14) ||
+                hasFieldObjectType(15) || hasFieldObjectType(16)) {
+                output << L"FieldObjectArrowRecord:\r\ndd 00000000\r\n";
+            }
         }
 
         if (placedPlants.size() > 1) {
