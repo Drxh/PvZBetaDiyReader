@@ -430,7 +430,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     }
     if (infiniteSun) {
         output << L"全局无限阳光\r\n";
-    } else if (initialSun == 0 || initialSun == 50) {
+    } else if (initialSun == 50) {
         output << L"开局阳光默认\r\n";
     } else {
         output << L"开局阳光" << initialSun << L"\r\n";
@@ -767,7 +767,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         output << L"db " << HexByte(static_cast<std::uint8_t>(sunFallControl))
                << L"  //天降阳光控制 0为默认,1为强制降落,2为禁止降落,3为晴天\r\n";
         output << L"dd #" << (infiniteSun ? -1 : static_cast<std::int32_t>(
-            initialSun == 0 ? 50 : initialSun)) << L" //初始阳光 -1则无限阳光\r\n";
+            initialSun)) << L" //初始阳光 -1则无限阳光\r\n";
         output << L"dd #" << (waveLength == 0 ? 1800 : waveLength)
                << L" //开局出怪时长 默认1800\r\n";
         output << L"dd 00000000 //游戏开始call --- 7FC为2时调用1次该call\r\n";
