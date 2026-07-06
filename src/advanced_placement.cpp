@@ -12,7 +12,8 @@ namespace pvz {
 namespace {
 
 constexpr std::size_t kAdvancedPlacementBegin = 0x5000;
-constexpr std::size_t kAdvancedPlacementEnd = 0xF000;
+// 内存 0x880000～0x888EFF 对应文件 0x5000～0xDEFF。
+constexpr std::size_t kAdvancedPlacementEnd = 0xDF00;
 constexpr std::size_t kAdvancedPlacementRecordSize = 0x50;
 
 constexpr const wchar_t* kZombieNames[] = {
@@ -104,7 +105,7 @@ std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
     std::vector<AdvancedFieldObject> result;
     for (std::size_t offset = kAdvancedPlacementBegin;
          offset + kAdvancedPlacementRecordSize <= data.size() &&
-         offset < kAdvancedPlacementEnd;
+         offset + kAdvancedPlacementRecordSize <= kAdvancedPlacementEnd;
          offset += kAdvancedPlacementRecordSize) {
         const std::uint8_t recordType = data[offset];
         if (recordType == 0) {
@@ -112,6 +113,10 @@ std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
         }
         // +01 为 FF 的记录是编辑器遗留的禁用项，不参与生成。
         if (recordType != 3 || data[offset + 1] == 0xFF) {
+            continue;
+        }
+        // 场地物品 ID 0x30 是编辑器缓存数据，不属于实际关卡放置内容。
+        if (ReadDword(data, offset + 0x04) == 0x30) {
             continue;
         }
         result.push_back({

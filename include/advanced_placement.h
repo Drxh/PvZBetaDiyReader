@@ -28,7 +28,7 @@ struct AdvancedPlacementOutput {
     std::wstring developerText;
 };
 
-// 读取文件 0x5000～0xEFFF 中每项 0x50 字节的高级放置记录。
+// 读取文件 0x5000～0xDEFF 中每项 0x50 字节的高级放置记录。
 AdvancedPlacementOutput BuildAdvancedPlacementOutput(
     const std::vector<std::uint8_t>& data);
 
