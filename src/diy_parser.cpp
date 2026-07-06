@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "advanced_placement.h"
 #include "binary_utils.h"
 #include "data_constants.h"
 #include "diy_parser.h"
@@ -62,6 +63,8 @@ constexpr std::uint32_t kDefaultZombieLevels[33] = {
 } // namespace
 
 std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatrix) {
+    const AdvancedPlacementOutput advancedPlacement =
+        BuildAdvancedPlacementOutput(data);
     std::vector<std::pair<std::uint32_t, std::wstring>> enabled;
     struct ValueItem {
         std::uint32_t address;
@@ -568,6 +571,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             index = end;
         }
     }
+    output << advancedPlacement.normalText;
 
     output << L"\r\n";
     if (!fixedCardMode && !conveyorMode) {
@@ -1394,6 +1398,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             }
             output << L"ZombieCallDataEnd:\r\n";
         }
+        output << advancedPlacement.developerText;
     }
     return output.str();
 }

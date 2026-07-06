@@ -31,6 +31,7 @@ build.bat     Windows 一键构建脚本
 - `src/diy_parser.cpp`：组织 βdiy 整体解析与开发者矩阵生成。
 - `src/feature_rules.cpp`：维护内部地址、默认值和矩阵黑名单规则。
 - `src/level_records.cpp`：读取开局植物、僵尸和场地物品记录。
+- `src/advanced_placement.cpp`：解析高级放置记录并生成按波执行的开发者 Call。
 - `src/default_diy_data.cpp`：从程序资源中读取并保留默认 DIY 原始数据。
 - `src/level_text.cpp`：读取关卡名称与开局提示原始字节。
 - `src/main.cpp`：负责程序入口、配置、文件操作和 Win32 界面。
