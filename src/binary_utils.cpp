@@ -27,4 +27,28 @@ float ReadFloat(
     return value;
 }
 
+// 将 FLOAT 按原始 IEEE-754 位模式导出为 DWORD，不改变任何二进制位。
+std::uint32_t FloatBits(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+// 按小端序写入 WORD，供各模块生成紧凑二进制数据表。
+void AppendWordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint16_t value) {
+    bytes.push_back(static_cast<std::uint8_t>(value));
+    bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+}
+
+// 按小端序写入 DWORD，供各模块生成紧凑二进制数据表。
+void AppendDwordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint32_t value) {
+    for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+        bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+}
+
 } // namespace pvz

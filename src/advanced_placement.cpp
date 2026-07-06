@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <iterator>
 #include <map>
 #include <sstream>
 
 #include "binary_utils.h"
+#include "coordinate_utils.h"
 #include "parser_names.h"
+#include "text_utils.h"
 
 namespace pvz {
 namespace {
@@ -17,29 +18,6 @@ constexpr std::size_t kAdvancedPlacementBegin = 0x5000;
 // 内存 0x880000～0x888EFF 对应文件 0x5000～0xDEFF。
 constexpr std::size_t kAdvancedPlacementEnd = 0xDF00;
 constexpr std::size_t kAdvancedPlacementRecordSize = 0x50;
-
-std::wstring NumberText(std::uint32_t value) {
-    std::wostringstream output;
-    output << value;
-    return output.str();
-}
-
-// 将 DWORD 输出为 8 位十六进制文本，主要用于开发者汇编中保留 FLOAT 原始位。
-std::wstring HexDword(std::uint32_t value) {
-    std::wostringstream output;
-    output << std::uppercase << std::hex;
-    output.width(8);
-    output.fill(L'0');
-    output << value;
-    return output.str();
-}
-
-// 把 FLOAT 原样转为 DWORD 位模式，避免用十进制文本重建时产生精度差。
-std::uint32_t FloatBits(float value) {
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
 
 constexpr const wchar_t* kZombieNames[] = {
     L"普通僵尸", L"旗帜僵尸", L"路障僵尸", L"撑杆僵尸", L"铁桶僵尸",
@@ -65,23 +43,6 @@ void AppendByteRecord(
         output << static_cast<std::uint32_t>(bytes[index]);
     }
     output << std::dec << L" //" << comment << L"\r\n";
-}
-
-// 按小端序把 DWORD 写入紧凑数据表。
-void AppendDwordBytes(
-    std::vector<std::uint8_t>& bytes,
-    std::uint32_t value) {
-    for (std::uint32_t shift = 0; shift < 32; shift += 8) {
-        bytes.push_back(static_cast<std::uint8_t>(value >> shift));
-    }
-}
-
-// 按小端序把 WORD 写入紧凑数据表。
-void AppendWordBytes(
-    std::vector<std::uint8_t>& bytes,
-    std::uint16_t value) {
-    bytes.push_back(static_cast<std::uint8_t>(value));
-    bytes.push_back(static_cast<std::uint8_t>(value >> 8));
 }
 
 // 写入 byte 修改项：WORD 目标偏移 + BYTE 目标值。
@@ -160,30 +121,6 @@ std::wstring PlantName(std::uint32_t id) {
     return name != nullptr
         ? FirstAliasName(name)
         : (L"未知植物ID " + NumberText(id));
-}
-
-// 把高级放置使用的像素 X 坐标换算为零基列。
-// 高级放置保存的是像素 X；这里按棋盘格宽 80 换算为零基列。
-std::int32_t ColumnFromX(std::int32_t x) {
-    return (x - 40) / 80;
-}
-
-// 根据场景类型，把植物像素坐标换算为零基行。
-// 高级植物只保存像素 X/Y，没有直接保存行列；屋顶场景需要按列修正斜坡偏移。
-std::int32_t RowFromCoordinates(
-    std::uint32_t scene,
-    std::int32_t x,
-    std::int32_t y) {
-    const std::int32_t column = ColumnFromX(x);
-    if (scene == 2 || scene == 3) {
-        return (y - 80) / 85;
-    }
-    if (scene == 4 || scene == 5) {
-        return column <= 4
-            ? (y - 170 + 20 * column) / 85
-            : (y - 70) / 85;
-    }
-    return (y - 80) / 100;
 }
 
 // 根据罐子内容类型生成普通输出文本，只有 GridItemType=7 时该字段组才按罐子解释。
@@ -980,7 +917,7 @@ void AppendAdvancedZombieCall(
     output << L"push #" << zombie.zombieId << L" //僵尸类型\r\n";
     output << L"call 0042A0F0\r\n";
     output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
-    output << L"mov dword ptr [eax+2C]," << HexDword(FloatBits(zombie.x))
+    output << L"mov dword ptr [eax+2C]," << HexAddress(FloatBits(zombie.x))
            << L" //X坐标(FLOAT)\r\n";
     if (zombie.invisible != 0) {
         output << L"mov byte ptr [eax+18],#"

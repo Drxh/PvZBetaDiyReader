@@ -16,4 +16,17 @@ float ReadFloat(
     const std::vector<std::uint8_t>& data,
     std::size_t offset);
 
+// 把 FLOAT 原样转为 DWORD 位模式，供开发者汇编保留浮点坐标。
+std::uint32_t FloatBits(float value);
+
+// 按小端序把 WORD 写入字节向量。
+void AppendWordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint16_t value);
+
+// 按小端序把 DWORD 写入字节向量。
+void AppendDwordBytes(
+    std::vector<std::uint8_t>& bytes,
+    std::uint32_t value);
+
 } // namespace pvz

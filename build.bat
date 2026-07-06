@@ -18,7 +18,7 @@ if errorlevel 1 (
 )
 g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ ^
     -I "include" ^
-    "src\main.cpp" "src\diy_parser.cpp" "src\binary_utils.cpp" "src\text_utils.cpp" ^
+    "src\main.cpp" "src\diy_parser.cpp" "src\binary_utils.cpp" "src\coordinate_utils.cpp" "src\text_utils.cpp" ^
     "src\parser_names.cpp" "src\level_text.cpp" "src\level_records.cpp" ^
     "src\feature_rules.cpp" "src\default_diy_data.cpp" "src\advanced_placement.cpp" ^
     "build\resource.o" ^
