@@ -2,6 +2,7 @@
 #include <windows.h>
 
 IDI_APP_ICON ICON "assets/icons/merged_icon.ico"
+IDR_DEFAULT_DIY RCDATA "resources/default_diy.bin"
 
 IDD_ABOUT_DIALOG DIALOGEX 0, 0, 220, 142
 STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU

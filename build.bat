@@ -20,7 +20,7 @@ g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ ^
     -I "include" ^
     "src\main.cpp" "src\diy_parser.cpp" "src\binary_utils.cpp" "src\text_utils.cpp" ^
     "src\parser_names.cpp" "src\level_text.cpp" "src\level_records.cpp" ^
-    "src\feature_rules.cpp" "build\resource.o" ^
+    "src\feature_rules.cpp" "src\default_diy_data.cpp" "build\resource.o" ^
     -o "PvZBetaDiyReader.exe" ^
     -lcomdlg32 -lshell32 -lcrypt32 -lgdi32
 if errorlevel 1 (
