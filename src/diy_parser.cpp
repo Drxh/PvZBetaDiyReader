@@ -283,8 +283,8 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             ReadDword(data, itemOffset + 5));
         seedCardValues.push_back({
             id,
-            sun == 0 ? -1 : sun,
-            cooldown == 0 ? -1 : cooldown
+            sun,
+            cooldown
         });
     }
     const auto findSeedCardValue =

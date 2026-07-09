@@ -123,6 +123,11 @@ std::wstring PlantName(std::uint32_t id) {
         : (L"未知植物ID " + NumberText(id));
 }
 
+// 高级放置的隐形字段中 0 和 1 都表示默认状态，只有其它值需要还原。
+bool IsInvisibleModified(std::uint8_t invisible) {
+    return invisible != 0 && invisible != 1;
+}
+
 // 根据罐子内容类型生成普通输出文本，只有 GridItemType=7 时该字段组才按罐子解释。
 std::wstring VaseContentText(const AdvancedFieldObject& object) {
     switch (object.vaseContentType) {
@@ -251,7 +256,7 @@ void AppendPlantProperties(
     std::wostringstream& output,
     const AdvancedPlant& plant) {
     std::vector<std::wstring> properties;
-    if (plant.invisible != 0) {
+    if (IsInvisibleModified(plant.invisible)) {
         properties.emplace_back(
             L"隐形判定:" + NumberText(plant.invisible));
     }
@@ -296,7 +301,7 @@ void AppendZombieProperties(
     std::wostringstream& output,
     const AdvancedZombie& zombie) {
     std::vector<std::wstring> properties;
-    if (zombie.invisible != 0) {
+    if (IsInvisibleModified(zombie.invisible)) {
         properties.emplace_back(
             L"隐形判定:" + NumberText(zombie.invisible));
     }
@@ -831,7 +836,7 @@ std::wstring BuildFieldDeveloperText(
 }
 
 // 生成单条高级放置植物。严格保留内部植物 CALL 的参数顺序和保护方式。
-// 生成单条高级植物开发者汇编；非 0 属性才写入，反向判定始终按记录恢复。
+// 生成单条高级植物开发者汇编；默认属性不写入，反向判定始终按记录恢复。
 void AppendAdvancedPlantCall(
     std::wostringstream& output,
     const AdvancedPlant& plant,
@@ -849,7 +854,7 @@ void AppendAdvancedPlantCall(
     output << L"call 0040D120\r\n";
     output << L"mov dword ptr [eax+08],#" << plant.x << L" //X坐标\r\n";
     output << L"mov dword ptr [eax+0C],#" << plant.y << L" //Y坐标\r\n";
-    if (plant.invisible != 0) {
+    if (IsInvisibleModified(plant.invisible)) {
         output << L"mov byte ptr [eax+18],#"
                << static_cast<std::uint32_t>(plant.invisible)
                << L" //隐形判定\r\n";
@@ -919,7 +924,7 @@ void AppendAdvancedZombieCall(
     output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
     output << L"mov dword ptr [eax+2C]," << HexAddress(FloatBits(zombie.x))
            << L" //X坐标(FLOAT)\r\n";
-    if (zombie.invisible != 0) {
+    if (IsInvisibleModified(zombie.invisible)) {
         output << L"mov byte ptr [eax+18],#"
                << static_cast<std::uint32_t>(zombie.invisible)
                << L" //隐形判定\r\n";
@@ -1062,10 +1067,10 @@ void AppendCompactPlantDispatcher(
         const std::int32_t column = ColumnFromX(plant.x);
         const std::int32_t row =
             RowFromCoordinates(scene, plant.x, plant.y);
-        // 除类型、位置和反向外，植物属性为 0 时视为默认值，不写入修改表。
+        // 除类型、位置和反向外，植物默认属性不写入修改表。
         std::vector<std::uint8_t> byteModifiers;
         std::vector<std::uint8_t> dwordModifiers;
-        if (plant.invisible != 0) {
+        if (IsInvisibleModified(plant.invisible)) {
             AppendByteModifier(byteModifiers, 0x18, plant.invisible);
         }
         if (plant.invincible != 0) {
@@ -1181,10 +1186,10 @@ void AppendCompactZombieDispatcher(
     for (const auto& zombie : zombies) {
         const auto x = static_cast<std::int32_t>(std::lround(zombie.x));
         const std::int32_t column = ColumnFromX(x);
-        // 除类型、行列、X和反向外，僵尸属性为 0 时视为默认值，不写入修改表。
+        // 除类型、行列、X和反向外，僵尸默认属性不写入修改表。
         std::vector<std::uint8_t> byteModifiers;
         std::vector<std::uint8_t> dwordModifiers;
-        if (zombie.invisible != 0) {
+        if (IsInvisibleModified(zombie.invisible)) {
             AppendByteModifier(byteModifiers, 0x18, zombie.invisible);
         }
         if (zombie.charmed != 0) {
