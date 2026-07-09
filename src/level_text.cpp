@@ -25,12 +25,14 @@ std::vector<std::uint8_t> ReadTerminatedBytes(
 
 } // namespace
 
+// 读取关卡名称的原始GBK字节，并保证末尾包含零终止符。
 std::vector<std::uint8_t> ReadLevelNameBytes(
     const std::vector<std::uint8_t>& data) {
     // 文件 0x14A 对应关卡名称，最大容量为 0x20 字节。
     return ReadTerminatedBytes(data, 0x14A, 0x20);
 }
 
+// 读取开局提示的原始GBK字节，并保证末尾包含零终止符。
 std::vector<std::uint8_t> ReadStartLevelMessageBytes(
     const std::vector<std::uint8_t>& data) {
     // 文件 0x360 对应开局提示，最大容量为 0xCC 字节。

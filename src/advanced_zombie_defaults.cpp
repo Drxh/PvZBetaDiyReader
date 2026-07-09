@@ -72,16 +72,19 @@ std::size_t DifferenceCount(
 
 } // namespace
 
+// 将矿工聪明原始值统一转换为生成代码使用的5或15。
 std::uint8_t NormalizedMinerSmart(std::uint8_t value) {
     return value < 10 ? 5 : 15;
 }
 
+// 判断高级放置僵尸的所有有效属性是否与指定默认记录一致。
 bool ZombiePropertiesEqual(
     const AdvancedZombie& zombie,
     const AdvancedZombie& defaults) {
     return DifferenceCount(zombie, defaults) == 0;
 }
 
+// 从同ID默认记录中选择有效属性差异最少的一条。
 const AdvancedZombie* FindDefaultZombieProperties(
     const AdvancedZombie& zombie) {
     static const std::vector<AdvancedZombie> defaults = ReadDefaultZombies();

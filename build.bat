@@ -18,9 +18,9 @@ if errorlevel 1 (
 )
 g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ ^
     -I "include" ^
-    "src\main.cpp" "src\diy_parser.cpp" "src\binary_utils.cpp" "src\coordinate_utils.cpp" "src\text_utils.cpp" ^
+    "src\main.cpp" "src\diy_parser.cpp" "src\app_config.cpp" "src\file_io.cpp" "src\binary_utils.cpp" "src\coordinate_utils.cpp" "src\text_utils.cpp" ^
     "src\parser_names.cpp" "src\level_text.cpp" "src\level_records.cpp" ^
-    "src\feature_rules.cpp" "src\default_diy_data.cpp" "src\default_zombie_properties.cpp" "src\advanced_zombie_defaults.cpp" "src\advanced_placement.cpp" ^
+    "src\feature_rules.cpp" "src\default_diy_data.cpp" "src\default_zombie_properties.cpp" "src\advanced_zombie_defaults.cpp" "src\advanced_placement_reader.cpp" "src\advanced_placement.cpp" ^
     "build\resource.o" ^
     -o "PvZBetaDiyReader.exe" ^
     -lcomdlg32 -lshell32 -lcrypt32 -lgdi32

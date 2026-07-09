@@ -14,7 +14,6 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shellapi.h>
-#include <wincrypt.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -24,12 +23,16 @@
 #include <string>
 #include <vector>
 
+#include "app_config.h"
 #include "diy_parser.h"
+#include "file_io.h"
 #include "resource.h"
 
 namespace {
 
 using pvz::BuildOutput;
+using pvz::ReadWholeFile;
+using pvz::SaveUtf8;
 
 constexpr wchar_t kWindowClass[] = L"DiyMatrixGeneratorWindow";
 constexpr wchar_t kWindowTitle[] = L"β版DIY文件读取器";
@@ -47,10 +50,10 @@ HWND g_export = nullptr;
 std::wstring g_detailsOutput;
 std::wstring g_developerOutput;
 std::wstring g_loadedPath;
-std::wstring g_lastDirectory;
-std::wstring g_lastFile;
-std::wstring g_configPath;
-bool g_developerMode = false;
+pvz::AppConfig g_config;
+std::wstring& g_lastDirectory = g_config.lastDirectory;
+std::wstring& g_lastFile = g_config.lastFile;
+bool& g_developerMode = g_config.developerMode;
 int g_developerClickCount = 0;
 
 // 将无符号整数转换为普通十进制文本，供错误代码、ID 和配置值输出。
@@ -77,238 +80,6 @@ void PrintCommandLine(const std::wstring& message, bool error = false) {
     }
 }
 
-// 从完整路径中截取父目录；路径不含分隔符时返回空字符串。
-std::wstring ParentDirectory(const std::wstring& path) {
-    const auto separator = path.find_last_of(L"\\/");
-    return separator == std::wstring::npos ? L"" : path.substr(0, separator);
-}
-
-// 将 DPAPI 返回的二进制密文编码为可安全写入 INI 的 Base64 文本。
-std::wstring Base64Encode(const BYTE* data, DWORD size) {
-    constexpr wchar_t alphabet[] =
-        L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::wstring output;
-    for (DWORD i = 0; i < size; i += 3) {
-        const std::uint32_t block =
-            (static_cast<std::uint32_t>(data[i]) << 16) |
-            (i + 1 < size ? static_cast<std::uint32_t>(data[i + 1]) << 8 : 0) |
-            (i + 2 < size ? static_cast<std::uint32_t>(data[i + 2]) : 0);
-        output.push_back(alphabet[(block >> 18) & 0x3F]);
-        output.push_back(alphabet[(block >> 12) & 0x3F]);
-        output.push_back(i + 1 < size ? alphabet[(block >> 6) & 0x3F] : L'=');
-        output.push_back(i + 2 < size ? alphabet[block & 0x3F] : L'=');
-    }
-    return output;
-}
-
-// 把单个 Base64 字符转换为 0～63；非法字符返回 -1。
-int Base64Value(wchar_t character) {
-    if (character >= L'A' && character <= L'Z') return character - L'A';
-    if (character >= L'a' && character <= L'z') return character - L'a' + 26;
-    if (character >= L'0' && character <= L'9') return character - L'0' + 52;
-    if (character == L'+') return 62;
-    if (character == L'/') return 63;
-    return -1;
-}
-
-// 将 INI 中的 Base64 文本还原成二进制密文，并严格检查长度和字符合法性。
-bool Base64Decode(const std::wstring& text, std::vector<BYTE>& output) {
-    if (text.empty() || text.size() % 4 != 0) {
-        return false;
-    }
-    output.clear();
-    for (std::size_t i = 0; i < text.size(); i += 4) {
-        const int a = Base64Value(text[i]);
-        const int b = Base64Value(text[i + 1]);
-        const int c = text[i + 2] == L'=' ? 0 : Base64Value(text[i + 2]);
-        const int d = text[i + 3] == L'=' ? 0 : Base64Value(text[i + 3]);
-        if (a < 0 || b < 0 || c < 0 || d < 0) {
-            return false;
-        }
-        const std::uint32_t block =
-            (static_cast<std::uint32_t>(a) << 18) |
-            (static_cast<std::uint32_t>(b) << 12) |
-            (static_cast<std::uint32_t>(c) << 6) |
-            static_cast<std::uint32_t>(d);
-        output.push_back(static_cast<BYTE>((block >> 16) & 0xFF));
-        if (text[i + 2] != L'=') output.push_back(static_cast<BYTE>((block >> 8) & 0xFF));
-        if (text[i + 3] != L'=') output.push_back(static_cast<BYTE>(block & 0xFF));
-    }
-    return true;
-}
-
-// 使用当前 Windows 用户的 DPAPI 加密开发者模式状态，再返回 Base64 文本。
-std::wstring ProtectDeveloperMode(bool enabled) {
-    const wchar_t value[] = {enabled ? L'1' : L'0', L'\0'};
-    DATA_BLOB source{
-        static_cast<DWORD>(sizeof(value)),
-        reinterpret_cast<BYTE*>(const_cast<wchar_t*>(value))
-    };
-    DATA_BLOB protectedData{};
-    if (!CryptProtectData(&source, L"PVZ Beta DIY Developer Mode", nullptr, nullptr, nullptr,
-                          CRYPTPROTECT_UI_FORBIDDEN, &protectedData)) {
-        return L"";
-    }
-
-    std::wstring encoded = Base64Encode(protectedData.pbData, protectedData.cbData);
-    LocalFree(protectedData.pbData);
-    return encoded;
-}
-
-// 解码并使用 DPAPI 解密开发者模式状态；失败时不修改可信状态并返回 false。
-bool UnprotectDeveloperMode(const std::wstring& encoded, bool& enabled) {
-    if (encoded.empty()) {
-        return false;
-    }
-    std::vector<BYTE> binary;
-    if (!Base64Decode(encoded, binary)) {
-        return false;
-    }
-    DATA_BLOB source{static_cast<DWORD>(binary.size()), binary.data()};
-    DATA_BLOB plain{};
-    if (!CryptUnprotectData(&source, nullptr, nullptr, nullptr, nullptr,
-                            CRYPTPROTECT_UI_FORBIDDEN, &plain)) {
-        return false;
-    }
-    const bool valid = plain.cbData >= sizeof(wchar_t);
-    if (valid) {
-        enabled = *reinterpret_cast<const wchar_t*>(plain.pbData) == L'1';
-    }
-    LocalFree(plain.pbData);
-    return valid;
-}
-
-// 把当前开发者模式状态加密后写入程序目录下的 config.ini。
-void SaveDeveloperMode() {
-    const std::wstring encrypted = ProtectDeveloperMode(g_developerMode);
-    if (!encrypted.empty()) {
-        WritePrivateProfileStringW(L"Security", L"DeveloperMode",
-                                   encrypted.c_str(), g_configPath.c_str());
-    }
-}
-
-// 初始化配置路径、上次读取目录/文件和加密的开发者模式，并确保配置文件存在。
-void InitializeConfig() {
-    wchar_t executablePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
-    g_configPath = ParentDirectory(executablePath) + L"\\config.ini";
-
-    wchar_t lastDirectory[MAX_PATH] = {};
-    GetPrivateProfileStringW(L"Reader", L"LastDirectory", L"", lastDirectory,
-                             MAX_PATH, g_configPath.c_str());
-    g_lastDirectory = lastDirectory;
-    if (g_lastDirectory.empty()) {
-        g_lastDirectory = ParentDirectory(executablePath);
-    }
-    wchar_t lastFile[MAX_PATH] = {};
-    GetPrivateProfileStringW(L"Reader", L"LastFile", L"", lastFile,
-                             MAX_PATH, g_configPath.c_str());
-    g_lastFile = lastFile;
-
-    wchar_t encryptedMode[2048] = {};
-    GetPrivateProfileStringW(L"Security", L"DeveloperMode", L"", encryptedMode,
-                             2048, g_configPath.c_str());
-    if (!UnprotectDeveloperMode(encryptedMode, g_developerMode)) {
-        g_developerMode = false;
-    }
-
-    // 确保程序每次启动时配置文件都存在。
-    WritePrivateProfileStringW(L"Reader", L"LastDirectory",
-                               g_lastDirectory.c_str(), g_configPath.c_str());
-    WritePrivateProfileStringW(L"Reader", L"LastFile",
-                               g_lastFile.c_str(), g_configPath.c_str());
-    SaveDeveloperMode();
-}
-
-// 在成功读取文件后记录文件路径和父目录，供下次打开及省略命令行输入时使用。
-void SaveLastFile(const std::wstring& filePath) {
-    g_lastFile = filePath;
-    g_lastDirectory = ParentDirectory(filePath);
-    WritePrivateProfileStringW(L"Reader", L"LastDirectory",
-                               g_lastDirectory.c_str(), g_configPath.c_str());
-    WritePrivateProfileStringW(L"Reader", L"LastFile",
-                               g_lastFile.c_str(), g_configPath.c_str());
-}
-
-struct FileHandle {
-    HANDLE value = INVALID_HANDLE_VALUE;
-    // RAII 清理函数：离开作用域时自动关闭有效的 Windows 文件句柄。
-    ~FileHandle() {
-        if (value != INVALID_HANDLE_VALUE) {
-            CloseHandle(value);
-        }
-    }
-};
-
-// 使用 CreateFileW 和 ReadFile 完整读取文件；每次开始前先丢弃旧缓冲以避免 ABA 残留。
-bool ReadWholeFile(const std::wstring& path, std::vector<std::uint8_t>& data, std::wstring& error) {
-    // 每次读取均丢弃旧缓冲，防止新旧文件数据交替时复用残留内容。
-    std::vector<std::uint8_t>().swap(data);
-    error.clear();
-
-    FileHandle file;
-    file.value = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                             FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file.value == INVALID_HANDLE_VALUE) {
-        error = L"无法打开文件，错误代码：" + NumberText(GetLastError());
-        return false;
-    }
-
-    LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file.value, &size) || size.QuadPart <= 0 ||
-        size.QuadPart > static_cast<LONGLONG>(0x7FFFFFFF)) {
-        error = L"文件大小无效。";
-        return false;
-    }
-
-    data.resize(static_cast<std::size_t>(size.QuadPart));
-    DWORD total = 0;
-    while (total < data.size()) {
-        DWORD chunk = 0;
-        const DWORD requested = static_cast<DWORD>(
-            std::min<std::size_t>(data.size() - total, static_cast<std::size_t>(0x40000000)));
-        if (!ReadFile(file.value, data.data() + total, requested, &chunk, nullptr)) {
-            error = L"ReadFile 读取失败，错误代码：" + NumberText(GetLastError());
-            return false;
-        }
-        if (chunk == 0) {
-            break;
-        }
-        total += chunk;
-    }
-    if (total != data.size()) {
-        error = L"文件没有被完整读取。";
-        return false;
-    }
-    return true;
-}
-
-// 将宽字符结果转换为带 UTF-8 BOM 的 TXT，并使用 Windows API 完整写入。
-bool SaveUtf8(const std::wstring& path, const std::wstring& text) {
-    const int bytesNeeded = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                                                nullptr, 0, nullptr, nullptr);
-    if (bytesNeeded <= 0) {
-        return false;
-    }
-    std::string utf8(static_cast<std::size_t>(bytesNeeded), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                        utf8.data(), bytesNeeded, nullptr, nullptr);
-    FileHandle output;
-    output.value = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (output.value == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    const unsigned char bom[] = {0xEF, 0xBB, 0xBF};
-    DWORD written = 0;
-    if (!WriteFile(output.value, bom, sizeof(bom), &written, nullptr) || written != sizeof(bom)) {
-        return false;
-    }
-    written = 0;
-    return WriteFile(output.value, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr) &&
-           written == utf8.size();
-}
-
 // 清空旧状态、读取并解析指定 DIY，同时缓存普通输出和开发者输出供界面切换。
 void LoadDiyFile(HWND window, const std::wstring& path) {
     // 选择新文件后立即清空上一次解析缓存，读取失败时也不会继续显示旧数据。
@@ -326,7 +97,7 @@ void LoadDiyFile(HWND window, const std::wstring& path) {
         return;
     }
     g_loadedPath = path;
-    SaveLastFile(path);
+    pvz::SaveLastFile(g_config, path);
     g_detailsOutput = BuildOutput(data, false);
     g_developerOutput = BuildOutput(data, true);
     SetDlgItemTextW(window, kPathText, path.c_str());
@@ -382,7 +153,7 @@ void HandleDeveloperClick(HWND window) {
     }
     g_developerClickCount = 0;
     g_developerMode = !g_developerMode;
-    SaveDeveloperMode();
+    pvz::SaveDeveloperMode(g_config);
     if (!g_loadedPath.empty()) {
         SetWindowTextW(g_result, (g_developerMode ? g_developerOutput : g_detailsOutput).c_str());
     }
@@ -517,7 +288,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
 // 程序主入口：处理命令行模式或创建 Win32 图形界面并运行消息循环。
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
-    InitializeConfig();
+    pvz::InitializeConfig(g_config);
 
     // 优先识别不需要创建窗口的版本查询、开发者切换和 TXT 导出命令。
     int argumentCount = 0;
@@ -537,7 +308,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
         std::wstring(arguments[2]) == L"-xhtql") {
         // 受限命令：开启开发者模式并通过 DPAPI 配置持久化。
         g_developerMode = true;
-        SaveDeveloperMode();
+        pvz::SaveDeveloperMode(g_config);
         PrintCommandLine(L"Developer mode enabled.");
         LocalFree(arguments);
         return 0;
@@ -547,7 +318,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
         std::wstring(arguments[2]) == L"-xhtrl") {
         // 受限命令：关闭开发者模式并持久化。
         g_developerMode = false;
-        SaveDeveloperMode();
+        pvz::SaveDeveloperMode(g_config);
         PrintCommandLine(L"Developer mode disabled.");
         LocalFree(arguments);
         return 0;
@@ -581,7 +352,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
         std::wstring error;
         const bool readOk = ReadWholeFile(inputPath, data, error);
         if (readOk) {
-            SaveLastFile(inputPath);
+            pvz::SaveLastFile(g_config, inputPath);
         }
         const bool saveOk = readOk &&
                             SaveUtf8(outputPath, BuildOutput(data, developerExport));

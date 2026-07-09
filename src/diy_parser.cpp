@@ -62,6 +62,7 @@ constexpr std::uint32_t kDefaultZombieLevels[33] = {
 
 } // namespace
 
+// 解析完整DIY数据，生成普通说明及可选的开发者汇编矩阵。
 std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatrix) {
     const AdvancedPlacementOutput advancedPlacement =
         BuildAdvancedPlacementOutput(data);
