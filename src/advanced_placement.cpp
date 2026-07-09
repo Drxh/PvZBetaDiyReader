@@ -1348,12 +1348,35 @@ std::wstring BuildDeveloperText(
     const std::wstring zombieText = BuildZombieDeveloperText(zombies);
     const std::wstring fieldText = BuildFieldDeveloperText(objects);
     if (plantText.empty() && zombieText.empty() && fieldText.empty()) return {};
+    const auto hasWaveZero = [](const auto& records) {
+        return std::any_of(records.begin(), records.end(),
+            [](const auto& record) { return record.wave == 0; });
+    };
+    const auto hasLaterWave = [](const auto& records) {
+        return std::any_of(records.begin(), records.end(),
+            [](const auto& record) { return record.wave != 0; });
+    };
+    const bool plantAtStart = !plantText.empty() && hasWaveZero(plants);
+    const bool zombieAtStart = !zombieText.empty() && hasWaveZero(zombies);
+    const bool fieldAtStart = !fieldText.empty() && hasWaveZero(objects);
+    const bool plantByWave = !plantText.empty() && hasLaterWave(plants);
+    const bool zombieByWave = !zombieText.empty() && hasLaterWave(zombies);
+    const bool fieldByWave = !fieldText.empty() && hasLaterWave(objects);
+
 
     std::wostringstream output;
+    if (plantAtStart || zombieAtStart || fieldAtStart) {
+        output << L"\r\n// 高级放置第0波在关卡开始时触发\r\nStartLevelCall:\r\n";
+        if (plantAtStart) output << L"call AdvancedPlantWaveCall\r\n";
+        if (zombieAtStart) output << L"call AdvancedZombieWaveCall\r\n";
+        if (fieldAtStart) output << L"call AdvancedFieldObjectWaveCall\r\n";
+        output << L"ret\r\n";
+    }
+
     output << L"\r\n// 高级放置按波生成总入口\r\nWaveForCall:\r\n";
-    if (!plantText.empty()) output << L"call AdvancedPlantWaveCall\r\n";
-    if (!zombieText.empty()) output << L"call AdvancedZombieWaveCall\r\n";
-    if (!fieldText.empty()) output << L"call AdvancedFieldObjectWaveCall\r\n";
+    if (plantByWave) output << L"call AdvancedPlantWaveCall\r\n";
+    if (zombieByWave) output << L"call AdvancedZombieWaveCall\r\n";
+    if (fieldByWave) output << L"call AdvancedFieldObjectWaveCall\r\n";
     output << L"ret\r\n";
     output << plantText << zombieText << fieldText;
     return output.str();
