@@ -11,6 +11,7 @@
 #include "parser_names.h"
 #include "text_utils.h"
 
+#include "advanced_zombie_defaults.h"
 namespace pvz {
 namespace {
 
@@ -252,6 +253,8 @@ std::vector<AdvancedZombie> ReadAdvancedZombies(
 }
 
 // 普通输出中追加植物的非默认高级属性说明。
+// 矿工聪明值只对矿工僵尸有效，并按游戏实际语义归一为聪明5、不聪明15。
+
 void AppendPlantProperties(
     std::wostringstream& output,
     const AdvancedPlant& plant) {
@@ -301,53 +304,66 @@ void AppendZombieProperties(
     std::wostringstream& output,
     const AdvancedZombie& zombie) {
     std::vector<std::wstring> properties;
-    if (IsInvisibleModified(zombie.invisible)) {
+    const AdvancedZombie* defaults = FindDefaultZombieProperties(zombie);
+    if (defaults != nullptr && ZombiePropertiesEqual(zombie, *defaults)) return;
+    const auto changed = [&zombie, defaults](auto member) {
+        return defaults != nullptr ? zombie.*member != defaults->*member : zombie.*member != 0;
+    };
+
+    if (changed(&AdvancedZombie::invisible)) {
         properties.emplace_back(
             L"隐形判定:" + NumberText(zombie.invisible));
     }
     if (zombie.charmed == 1) properties.emplace_back(L"魅惑");
     if (zombie.charmed >= 2) properties.emplace_back(L"反向不魅惑");
     if (zombie.reverse == 1) properties.emplace_back(L"反向");
+    if (defaults == nullptr) {
     if (zombie.elite == 1) properties.emplace_back(L"精英");
+    }
     if (zombie.advancedCharm == 1) properties.emplace_back(L"高级魅惑");
-    if (zombie.minerSmart >= 10) properties.emplace_back(L"矿工不聪明");
-    if (zombie.bodyHp != 0) {
+    if (zombie.zombieId == 17 && (defaults == nullptr ||
+        NormalizedMinerSmart(zombie.minerSmart) != NormalizedMinerSmart(defaults->minerSmart))) {
+    if (zombie.zombieId == 17 && zombie.minerSmart < 10) properties.emplace_back(L"矿工聪明");
+    if (zombie.zombieId == 17 && zombie.minerSmart >= 10) properties.emplace_back(L"矿工不聪明");
+    }
+    if (changed(&AdvancedZombie::bodyHp)) {
         properties.emplace_back(L"本体血量:" + NumberText(zombie.bodyHp));
     }
-    if (zombie.accessory1Hp != 0) {
+    if (changed(&AdvancedZombie::accessory1Hp)) {
         properties.emplace_back(
             L"一类饰品血量:" + NumberText(zombie.accessory1Hp));
     }
-    if (zombie.accessory2Hp != 0) {
+    if (changed(&AdvancedZombie::accessory2Hp)) {
         properties.emplace_back(
             L"二类饰品血量:" + NumberText(zombie.accessory2Hp));
     }
-    if (zombie.propertyTimer != 0) {
+    if (changed(&AdvancedZombie::propertyTimer)) {
         properties.emplace_back(
             L"属性倒计时:" + NumberText(zombie.propertyTimer));
     }
-    if (zombie.balloonHp != 0) {
+    if (zombie.zombieId == 16 && (defaults == nullptr ||
+        zombie.balloonHp != defaults->balloonHp)) {
         properties.emplace_back(L"气球血量:" + NumberText(zombie.balloonHp));
     }
-    if (zombie.butterTimer != 0) {
+    if (changed(&AdvancedZombie::butterTimer)) {
         properties.emplace_back(
             L"黄油倒计时:" + NumberText(zombie.butterTimer));
     }
-    if (zombie.freezeTimer != 0) {
+    if (changed(&AdvancedZombie::freezeTimer)) {
         properties.emplace_back(
             L"冻结倒计时:" + NumberText(zombie.freezeTimer));
     }
-    if (zombie.moveMode != 0) {
+    if (changed(&AdvancedZombie::moveMode)) {
         properties.emplace_back(L"移动方式:" + NumberText(zombie.moveMode));
     }
     if (zombie.noSpawnEffect != 0) properties.emplace_back(L"不产生出场特效");
     if (zombie.protectedFlag == 1) properties.emplace_back(L"需要保护");
     if (zombie.invincible == 1) properties.emplace_back(L"无敌");
-    if (zombie.lostProtectRounds != 0) {
+    if (changed(&AdvancedZombie::lostProtectRounds)) {
         properties.emplace_back(
             L"丢失保护轮数:" + NumberText(zombie.lostProtectRounds));
     }
-    if (zombie.lostGodRounds != 0) {
+    if (changed(&AdvancedZombie::lostGodRounds)) {
         properties.emplace_back(
             L"丢失无敌轮数:" + NumberText(zombie.lostGodRounds));
     }
@@ -921,15 +937,25 @@ void AppendAdvancedZombieCall(
     output << L"push #" << column << L" //列\r\n";
     output << L"push #" << zombie.zombieId << L" //僵尸类型\r\n";
     output << L"call 0042A0F0\r\n";
+    const AdvancedZombie* defaults = FindDefaultZombieProperties(zombie);
+    const bool useDefaultCallOnly =
+        defaults != nullptr && ZombiePropertiesEqual(zombie, *defaults);
+    if (useDefaultCallOnly) {
+        output << L"popad\r\n";
+        return;
+    }
     output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
+    const auto changed = [&zombie, defaults](auto member) {
+        return defaults != nullptr ? zombie.*member != defaults->*member : zombie.*member != 0;
+    };
     output << L"mov dword ptr [eax+2C]," << HexAddress(FloatBits(zombie.x))
            << L" //X坐标(FLOAT)\r\n";
-    if (IsInvisibleModified(zombie.invisible)) {
+    if (changed(&AdvancedZombie::invisible)) {
         output << L"mov byte ptr [eax+18],#"
                << static_cast<std::uint32_t>(zombie.invisible)
                << L" //隐形判定\r\n";
     }
-    if (zombie.charmed != 0) {
+    if (changed(&AdvancedZombie::charmed)) {
         output << L"mov byte ptr [eax+B8],#"
                << static_cast<std::uint32_t>(zombie.charmed)
                << L" //魅惑判定\r\n";
@@ -937,60 +963,78 @@ void AppendAdvancedZombieCall(
     output << L"mov byte ptr [eax+160],#"
            << static_cast<std::uint32_t>(zombie.reverse)
            << L" //反向判定\r\n";
-    if (zombie.elite != 0) {
+    if (defaults == nullptr && zombie.elite != 0) {
         output << L"mov byte ptr [eax+128],#"
                << static_cast<std::uint32_t>(zombie.elite)
                << L" //精英判定\r\n";
     }
-    if (zombie.advancedCharm != 0) {
+    if (changed(&AdvancedZombie::advancedCharm)) {
         output << L"mov byte ptr [eax+161],#"
                << static_cast<std::uint32_t>(zombie.advancedCharm)
                << L" //高级魅惑判定\r\n";
     }
-    if (zombie.minerSmart != 0) {
+    if (zombie.zombieId == 17 && (defaults == nullptr ||
+        NormalizedMinerSmart(zombie.minerSmart) != NormalizedMinerSmart(defaults->minerSmart))) {
         output << L"mov byte ptr [eax+174],#"
-               << static_cast<std::uint32_t>(zombie.minerSmart)
+               << static_cast<std::uint32_t>(NormalizedMinerSmart(zombie.minerSmart))
                << L" //矿工聪明判定\r\n";
     }
     const std::pair<std::uint32_t, std::uint32_t> dwords[] = {
         {0xC8, zombie.bodyHp}, {0xD0, zombie.accessory1Hp},
         {0xDC, zombie.accessory2Hp}, {0x68, zombie.propertyTimer},
-        {0xE4, zombie.balloonHp}, {0xB0, zombie.butterTimer},
+        {0xB0, zombie.butterTimer},
         {0xB4, zombie.freezeTimer},
     };
     for (const auto& [offset, value] : dwords) {
-        if (value != 0) {
+    const auto defaultDword = [defaults](std::uint32_t offset) {
+        if (defaults == nullptr) return std::uint32_t{0};
+        switch (offset) {
+            case 0xC8: return defaults->bodyHp;
+            case 0xD0: return defaults->accessory1Hp;
+            case 0xDC: return defaults->accessory2Hp;
+            case 0x68: return defaults->propertyTimer;
+            case 0xB0: return defaults->butterTimer;
+            case 0xB4: return defaults->freezeTimer;
+            default: return std::uint32_t{0};
+        }
+    };
+        if (value != defaultDword(offset)) {
             output << L"mov dword ptr [eax+" << std::uppercase << std::hex
                    << offset << std::dec << L"],#" << value
                    << L" //高级放置属性\r\n";
         }
     }
-    if (zombie.moveMode != 0) {
+    if (zombie.zombieId == 16 && (defaults == nullptr ||
+        zombie.balloonHp != defaults->balloonHp)) {
+        output << L"mov dword ptr [eax+E4],#" << zombie.balloonHp
+               << L" //气球血量\r\n";
+    }
+    if (changed(&AdvancedZombie::moveMode)) {
         output << L"mov byte ptr [eax+189],#"
                << static_cast<std::uint32_t>(zombie.moveMode)
                << L" //移动方式\r\n";
     }
-    if (zombie.noSpawnEffect != 0) {
+    if (changed(&AdvancedZombie::noSpawnEffect)) {
         output << L"mov byte ptr [eax+18A],#"
                << static_cast<std::uint32_t>(zombie.noSpawnEffect)
                << L" //是否产生特效\r\n";
     }
-    if (zombie.protectedFlag != 0) {
+    if (changed(&AdvancedZombie::protectedFlag)) {
         output << L"mov byte ptr [eax+18B],#"
                << static_cast<std::uint32_t>(zombie.protectedFlag)
                << L" //保护判定\r\n";
     }
-    if (zombie.invincible != 0) {
+    if (changed(&AdvancedZombie::invincible)) {
         output << L"mov byte ptr [eax+18C],#"
                << static_cast<std::uint32_t>(zombie.invincible)
                << L" //无敌判定\r\n";
     }
-    if (zombie.lostProtectRounds != 0) {
+    if (changed(&AdvancedZombie::lostProtectRounds)) {
         output << L"mov byte ptr [eax+191],#"
                << static_cast<std::uint32_t>(zombie.lostProtectRounds)
                << L" //丢失保护轮数\r\n";
     }
-    if (zombie.lostGodRounds != 0) {
+    if (changed(&AdvancedZombie::lostGodRounds)) {
         output << L"mov byte ptr [eax+192],#"
                << static_cast<std::uint32_t>(zombie.lostGodRounds)
                << L" //丢失无敌轮数\r\n";
@@ -1146,6 +1190,8 @@ void AppendCompactZombieDispatcher(
     output << L"movzx edx,byte ptr [edi+3]\r\npush edx //列\r\n";
     output << L"movzx edx,byte ptr [edi+1]\r\npush edx //僵尸类型\r\n";
     output << L"call 0042A0F0\r\n";
+    output << L"test byte ptr [edi+04],80 //默认属性只调用生成Call\r\n";
+    output << L"jne short AdvancedZombieRecordDone\r\n";
     output << L"mov eax,[00700078] //刚生成僵尸的指针\r\n";
     output << L"mov edx,[edi+07]\r\nmov [eax+2C],edx //X坐标(FLOAT)\r\n";
     output << L"mov dl,[edi+04]\r\nmov [eax+160],dl //反向判定\r\n";
@@ -1189,66 +1235,78 @@ void AppendCompactZombieDispatcher(
         // 除类型、行列、X和反向外，僵尸默认属性不写入修改表。
         std::vector<std::uint8_t> byteModifiers;
         std::vector<std::uint8_t> dwordModifiers;
-        if (IsInvisibleModified(zombie.invisible)) {
+        const AdvancedZombie* defaults = FindDefaultZombieProperties(zombie);
+        const bool useDefaultCallOnly =
+            defaults != nullptr && ZombiePropertiesEqual(zombie, *defaults);
+        const auto changed = [&zombie, defaults](auto member) {
+            return defaults != nullptr ? zombie.*member != defaults->*member : zombie.*member != 0;
+        };
+        if (!useDefaultCallOnly) {
+        if (changed(&AdvancedZombie::invisible)) {
             AppendByteModifier(byteModifiers, 0x18, zombie.invisible);
         }
-        if (zombie.charmed != 0) {
+        if (changed(&AdvancedZombie::charmed)) {
             AppendByteModifier(byteModifiers, 0xB8, zombie.charmed);
         }
-        if (zombie.elite != 0) {
+        if (defaults == nullptr && zombie.elite != 0) {
             AppendByteModifier(byteModifiers, 0x128, zombie.elite);
         }
-        if (zombie.advancedCharm != 0) {
+        if (changed(&AdvancedZombie::advancedCharm)) {
             AppendByteModifier(byteModifiers, 0x161, zombie.advancedCharm);
         }
-        if (zombie.minerSmart != 0) {
-            AppendByteModifier(byteModifiers, 0x174, zombie.minerSmart);
+        if (zombie.zombieId == 17 && (defaults == nullptr ||
+            NormalizedMinerSmart(zombie.minerSmart) != NormalizedMinerSmart(defaults->minerSmart))) {
+            AppendByteModifier(byteModifiers, 0x174, NormalizedMinerSmart(zombie.minerSmart));
         }
-        if (zombie.moveMode != 0) {
+        if (changed(&AdvancedZombie::moveMode)) {
             AppendByteModifier(byteModifiers, 0x189, zombie.moveMode);
         }
-        if (zombie.noSpawnEffect != 0) {
+        if (changed(&AdvancedZombie::noSpawnEffect)) {
             AppendByteModifier(byteModifiers, 0x18A, zombie.noSpawnEffect);
         }
-        if (zombie.protectedFlag != 0) {
+        if (changed(&AdvancedZombie::protectedFlag)) {
             AppendByteModifier(byteModifiers, 0x18B, zombie.protectedFlag);
         }
-        if (zombie.invincible != 0) {
+        if (changed(&AdvancedZombie::invincible)) {
             AppendByteModifier(byteModifiers, 0x18C, zombie.invincible);
         }
-        if (zombie.lostProtectRounds != 0) {
+        if (changed(&AdvancedZombie::lostProtectRounds)) {
             AppendByteModifier(byteModifiers, 0x191, zombie.lostProtectRounds);
         }
-        if (zombie.lostGodRounds != 0) {
+        if (changed(&AdvancedZombie::lostGodRounds)) {
             AppendByteModifier(byteModifiers, 0x192, zombie.lostGodRounds);
         }
-        if (zombie.bodyHp != 0) {
+        if (changed(&AdvancedZombie::bodyHp)) {
             AppendDwordModifier(dwordModifiers, 0xC8, zombie.bodyHp);
         }
-        if (zombie.accessory1Hp != 0) {
+        if (changed(&AdvancedZombie::accessory1Hp)) {
             AppendDwordModifier(dwordModifiers, 0xD0, zombie.accessory1Hp);
         }
-        if (zombie.accessory2Hp != 0) {
+        if (changed(&AdvancedZombie::accessory2Hp)) {
             AppendDwordModifier(dwordModifiers, 0xDC, zombie.accessory2Hp);
         }
-        if (zombie.propertyTimer != 0) {
+        if (changed(&AdvancedZombie::propertyTimer)) {
             AppendDwordModifier(dwordModifiers, 0x68, zombie.propertyTimer);
         }
-        if (zombie.balloonHp != 0) {
+        if (zombie.zombieId == 16 && (defaults == nullptr ||
+            zombie.balloonHp != defaults->balloonHp)) {
             AppendDwordModifier(dwordModifiers, 0xE4, zombie.balloonHp);
         }
-        if (zombie.butterTimer != 0) {
+        if (changed(&AdvancedZombie::butterTimer)) {
             AppendDwordModifier(dwordModifiers, 0xB0, zombie.butterTimer);
         }
-        if (zombie.freezeTimer != 0) {
+        if (changed(&AdvancedZombie::freezeTimer)) {
             AppendDwordModifier(dwordModifiers, 0xB4, zombie.freezeTimer);
+        }
         }
         std::vector<std::uint8_t> record = {
             zombie.wave,
             static_cast<std::uint8_t>(zombie.zombieId),
             static_cast<std::uint8_t>(zombie.row),
             static_cast<std::uint8_t>(column),
-            zombie.reverse,
+            static_cast<std::uint8_t>(
+                zombie.reverse |
+                (useDefaultCallOnly ? 0x80 : 0x00)),
             static_cast<std::uint8_t>(byteModifiers.size() / 3),
             static_cast<std::uint8_t>(dwordModifiers.size() / 6),
         };
