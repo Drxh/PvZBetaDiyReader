@@ -67,11 +67,23 @@ struct AdvancedFieldObject {
     std::uint32_t vaseCardId;
 };
 
-// 保存高级放置场地物品的普通说明与开发者按波 Call。
+// 高级放置物品记录，对应 0x50 字节记录中的类型 04。
+struct AdvancedItem {
+    std::uint8_t wave;
+    std::uint8_t invisible;
+    std::uint8_t motionState;
+    std::uint32_t itemType;
+    float x;
+    float y;
+    std::uint32_t cardType;
+};
+
+// 保存高级放置记录的普通说明与开发者按波 Call。
 struct AdvancedPlacementOutput {
     std::vector<AdvancedPlant> plants;
     std::vector<AdvancedZombie> zombies;
     std::vector<AdvancedFieldObject> fieldObjects;
+    std::vector<AdvancedItem> items;
     std::wstring normalText;
     std::wstring developerText;
 };

@@ -95,4 +95,24 @@ std::vector<AdvancedZombie> ReadAdvancedZombies(
     return result;
 }
 
+std::vector<AdvancedItem> ReadAdvancedItems(
+    const std::vector<std::uint8_t>& data) {
+    std::vector<AdvancedItem> result;
+    for (std::size_t offset = kAdvancedPlacementBegin;
+         offset + kAdvancedPlacementRecordSize <= data.size() &&
+         offset + kAdvancedPlacementRecordSize <= kAdvancedPlacementEnd;
+         offset += kAdvancedPlacementRecordSize) {
+        if (data[offset] == 0) break;
+        if (data[offset] != 4 || data[offset + 1] == 0xFF) continue;
+        result.push_back({
+            data[offset + 1], data[offset + 2], data[offset + 3],
+            ReadDword(data, offset + 0x04),
+            ReadFloat(data, offset + 0x08),
+            ReadFloat(data, offset + 0x0C),
+            ReadDword(data, offset + 0x10),
+        });
+    }
+    return result;
+}
+
 }  // namespace pvz

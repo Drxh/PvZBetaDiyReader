@@ -113,6 +113,60 @@ std::wstring CardName(std::uint32_t id) {
         : (L"未知卡片ID " + NumberText(id));
 }
 
+// 按 beta地址记录 的“物品”表把原版物品 ID 转为显示名称。
+std::wstring ItemName(std::uint32_t id) {
+    switch (id) {
+        case 1: return L"硬币";
+        case 2: return L"金币";
+        case 3: return L"钻石";
+        case 4: return L"中等阳光";
+        case 5: return L"小阳光";
+        case 6: return L"大阳光";
+        case 7: return L"冒险冲关掉落植物卡片";
+        case 8: return L"奖杯";
+        case 9: return L"铲子";
+        case 10: return L"图鉴";
+        case 11: return L"车钥匙";
+        case 12: return L"罐子";
+        case 13: return L"水壶";
+        case 14: return L"玉米卷";
+        case 15: return L"纸条";
+        case 16: return L"植物卡片";
+        case 17: return L"礼物(盆栽)";
+        case 18: return L"钱袋";
+        case 19: return L"礼物(盆栽2)";
+        case 20: return L"钱袋2";
+        case 21: return L"银向日葵";
+        case 22: return L"金向日葵";
+        case 23: return L"巧克力";
+        case 24: return L"巧克力2";
+        case 25: return L"礼物(解锁迷你游戏)";
+        case 26: return L"礼物(解锁解谜模式)";
+        case 27: return L"礼物(解锁生存模式)";
+        default: return L"未知物品ID " + NumberText(id);
+    }
+}
+
+// 按 beta地址记录 的“物品状态”表把高级放置物品的运动方式转为显示名称。
+std::wstring ItemMotionStateName(std::uint8_t motionState) {
+    switch (motionState) {
+        case 0: return L"快速下落";
+        case 1: return L"缓慢下落";
+        case 2: return L"缓慢弹出";
+        case 3: return L"快速弹出";
+        case 4: return L"立刻收集";
+        case 5: return L"停留一会后收集";
+        case 6: return L"飞过来";
+        case 7: return L"上方停留";
+        default: return L"未知运动方式 " + NumberText(motionState);
+    }
+}
+
+// 原版物品中只有卡片类物品才允许读取 +68 的卡片类型字段。
+bool IsCardItem(std::uint32_t itemType) {
+    return itemType == 7 || itemType == 16;
+}
+
 // 按植物 ID 返回高级放置普通显示名称；多别名只取第一个类别名。
 std::wstring PlantName(std::uint32_t id) {
     const wchar_t* name = FindPlantName(id);
@@ -341,13 +395,14 @@ void AppendZombieProperties(
     output << L")";
 }
 
-// 汇总高级放置植物、僵尸和场地物品的普通文本，按波数分组显示。
+// 汇总高级放置植物、僵尸、场地物品和物品的普通文本，按波数分组显示。
 std::wstring BuildNormalText(
     const std::vector<AdvancedPlant>& plants,
     const std::vector<AdvancedZombie>& zombies,
     const std::vector<AdvancedFieldObject>& objects,
+    const std::vector<AdvancedItem>& items,
     std::uint32_t scene) {
-    if (plants.empty() && zombies.empty() && objects.empty()) {
+    if (plants.empty() && zombies.empty() && objects.empty() && items.empty()) {
         return {};
     }
 
@@ -355,6 +410,7 @@ std::wstring BuildNormalText(
     for (const auto& plant : plants) waves[plant.wave] = true;
     for (const auto& zombie : zombies) waves[zombie.wave] = true;
     for (const auto& object : objects) waves[object.wave] = true;
+    for (const auto& item : items) waves[item.wave] = true;
 
     std::wostringstream output;
     output << L"\r\n高级放置相关 :\r\n";
@@ -363,6 +419,7 @@ std::wstring BuildNormalText(
         std::vector<const AdvancedPlant*> wavePlants;
         std::vector<const AdvancedZombie*> waveZombies;
         std::vector<const AdvancedFieldObject*> waveObjects;
+        std::vector<const AdvancedItem*> waveItems;
         for (const auto& plant : plants) {
             if (plant.wave == wave) wavePlants.push_back(&plant);
         }
@@ -372,7 +429,10 @@ std::wstring BuildNormalText(
         for (const auto& object : objects) {
             if (object.wave == wave) waveObjects.push_back(&object);
         }
-        // 同一波内先保持植物、僵尸、场地物品优先级，再按行从低到高、列从低到高显示。
+        for (const auto& item : items) {
+            if (item.wave == wave) waveItems.push_back(&item);
+        }
+        // 同一波内先保持植物、僵尸、场地物品、物品优先级，再按行从低到高、列从低到高显示。
         std::sort(
             wavePlants.begin(),
             wavePlants.end(),
@@ -403,6 +463,18 @@ std::wstring BuildNormalText(
                const AdvancedFieldObject* right) {
                 return std::make_pair(left->row, left->column) <
                        std::make_pair(right->row, right->column);
+            });
+        std::sort(
+            waveItems.begin(),
+            waveItems.end(),
+            [scene](const AdvancedItem* left, const AdvancedItem* right) {
+                const auto leftKey = std::make_pair(
+                    RowFromCoordinates(scene, left->x, left->y),
+                    ColumnFromX(left->x));
+                const auto rightKey = std::make_pair(
+                    RowFromCoordinates(scene, right->x, right->y),
+                    ColumnFromX(right->x));
+                return leftKey < rightKey;
             });
         for (const auto* plant : wavePlants) {
             const std::int32_t column = ColumnFromX(plant->x);
@@ -440,6 +512,18 @@ std::wstring BuildNormalText(
                        << L" 罐子内容: " << VaseContentText(*object);
             } else if (object->objectType >= 13 && object->objectType <= 16) {
                 output << L" 箭头白名单: " << ArrowWhitelistText(*object);
+            }
+            output << L"\r\n";
+        }
+        for (const auto* item : waveItems) {
+            const std::int32_t column = ColumnFromX(item->x);
+            const std::int32_t row =
+                RowFromCoordinates(scene, item->x, item->y);
+            output << row + 1 << L"行" << column + 1
+                   << L"列 放置:" << ItemName(item->itemType);
+            output << L" 运动方式:" << ItemMotionStateName(item->motionState);
+            if (IsCardItem(item->itemType)) {
+                output << L" 卡片类型: " << CardName(item->cardType);
             }
             output << L"\r\n";
         }
@@ -1416,16 +1500,71 @@ std::wstring BuildZombieDeveloperText(
     return output.str();
 }
 
-// 汇总植物、僵尸、场地物品三个高级放置入口，生成统一 WaveForCall。
+// 生成单个高级放置物品，按原版物品 ID 调用 0040CB10，卡片物品才写入 +68 卡片类型。
+void AppendAdvancedItemCall(
+    std::wostringstream& output,
+    const AdvancedItem& item) {
+    output << L"// 生成高级放置物品：" << ItemName(item.itemType) << L"\r\n";
+    output << L"pushad\r\n";
+    output << L"push #" << static_cast<std::uint32_t>(item.motionState)
+           << L" //运动方式：" << ItemMotionStateName(item.motionState) << L"\r\n";
+    output << L"push #" << item.itemType << L" //物品ID：" << ItemName(item.itemType) << L"\r\n";
+    output << L"push #" << static_cast<std::int32_t>(std::lround(item.y))
+           << L" //Y\r\n";
+    output << L"push #" << static_cast<std::int32_t>(std::lround(item.x))
+           << L" //X\r\n";
+    output << L"mov ecx,[006A9EC0]\r\n";
+    output << L"mov ecx,[ecx+768]\r\n";
+    output << L"call 0040CB10\r\n";
+    if (IsCardItem(item.itemType)) {
+        output << L"mov [eax+68],#" << item.cardType
+               << L" //卡片类型：" << CardName(item.cardType) << L"\r\n";
+    }
+    output << L"popad\r\n";
+}
+
+// 生成高级物品按波调用入口；物品 CALL 参数较短，直接按波分组输出。
+std::wstring BuildItemDeveloperText(
+    const std::vector<AdvancedItem>& items) {
+    if (items.empty()) return {};
+    std::map<std::uint8_t, std::vector<const AdvancedItem*>> byWave;
+    for (const auto& item : items) byWave[item.wave].push_back(&item);
+    std::wostringstream output;
+    output << L"\r\nAdvancedItemWaveCall:\r\n";
+    output << L"mov edx,[006A9EC0]\r\nmov edx,[edx+768]\r\n";
+    output << L"mov edx,[edx+557C] //当前波\r\n";
+    std::size_t waveIndex = 0;
+    for (const auto& [wave, waveItems] : byWave) {
+        output << L"cmp edx,#" << static_cast<std::uint32_t>(wave)
+               << L"\r\njne AdvancedItemNextWave" << waveIndex << L"\r\n";
+        for (const auto* item : waveItems) {
+            AppendAdvancedItemCall(output, *item);
+        }
+        if (waveIndex + 1 < byWave.size()) {
+            output << L"jmp AdvancedItemWaveDone\r\n";
+        }
+        output << L"AdvancedItemNextWave" << waveIndex++ << L":\r\n";
+    }
+    output << L"AdvancedItemWaveDone:\r\n";
+    output << L"ret\r\n";
+    return output.str();
+}
+
+// 汇总植物、僵尸、场地物品和物品四个高级放置入口，生成统一 WaveForCall。
 std::wstring BuildDeveloperText(
     const std::vector<AdvancedPlant>& plants,
     const std::vector<AdvancedZombie>& zombies,
     const std::vector<AdvancedFieldObject>& objects,
+    const std::vector<AdvancedItem>& items,
     std::uint32_t scene) {
     const std::wstring plantText = BuildPlantDeveloperText(plants, scene);
     const std::wstring zombieText = BuildZombieDeveloperText(zombies);
     const std::wstring fieldText = BuildFieldDeveloperText(objects);
-    if (plantText.empty() && zombieText.empty() && fieldText.empty()) return {};
+    const std::wstring itemText = BuildItemDeveloperText(items);
+    if (plantText.empty() && zombieText.empty() && fieldText.empty() &&
+        itemText.empty()) {
+        return {};
+    }
     const auto hasWaveZero = [](const auto& records) {
         return std::any_of(records.begin(), records.end(),
             [](const auto& record) { return record.wave == 0; });
@@ -1437,17 +1576,20 @@ std::wstring BuildDeveloperText(
     const bool plantAtStart = !plantText.empty() && hasWaveZero(plants);
     const bool zombieAtStart = !zombieText.empty() && hasWaveZero(zombies);
     const bool fieldAtStart = !fieldText.empty() && hasWaveZero(objects);
+    const bool itemAtStart = !itemText.empty() && hasWaveZero(items);
     const bool plantByWave = !plantText.empty() && hasLaterWave(plants);
     const bool zombieByWave = !zombieText.empty() && hasLaterWave(zombies);
     const bool fieldByWave = !fieldText.empty() && hasLaterWave(objects);
+    const bool itemByWave = !itemText.empty() && hasLaterWave(items);
 
 
     std::wostringstream output;
-    if (plantAtStart || zombieAtStart || fieldAtStart) {
+    if (plantAtStart || zombieAtStart || fieldAtStart || itemAtStart) {
         output << L"\r\n// 高级放置第0波在关卡开始时触发\r\nStartLevelCall:\r\n";
         if (plantAtStart) output << L"call AdvancedPlantWaveCall\r\n";
         if (zombieAtStart) output << L"call AdvancedZombieWaveCall\r\n";
         if (fieldAtStart) output << L"call AdvancedFieldObjectWaveCall\r\n";
+        if (itemAtStart) output << L"call AdvancedItemWaveCall\r\n";
         output << L"ret\r\n";
     }
 
@@ -1455,8 +1597,9 @@ std::wstring BuildDeveloperText(
     if (plantByWave) output << L"call AdvancedPlantWaveCall\r\n";
     if (zombieByWave) output << L"call AdvancedZombieWaveCall\r\n";
     if (fieldByWave) output << L"call AdvancedFieldObjectWaveCall\r\n";
+    if (itemByWave) output << L"call AdvancedItemWaveCall\r\n";
     output << L"ret\r\n";
-    output << plantText << zombieText << fieldText;
+    output << plantText << zombieText << fieldText << itemText;
     return output.str();
 }
 
@@ -1470,11 +1613,21 @@ AdvancedPlacementOutput BuildAdvancedPlacementOutput(
     result.plants = ReadAdvancedPlants(data);
     result.zombies = ReadAdvancedZombies(data);
     result.fieldObjects = ReadAdvancedFieldObjects(data);
+    result.items = ReadAdvancedItems(data);
     result.normalText =
-        BuildNormalText(result.plants, result.zombies, result.fieldObjects, scene);
+        BuildNormalText(
+            result.plants,
+            result.zombies,
+            result.fieldObjects,
+            result.items,
+            scene);
     result.developerText =
         BuildDeveloperText(
-            result.plants, result.zombies, result.fieldObjects, scene);
+            result.plants,
+            result.zombies,
+            result.fieldObjects,
+            result.items,
+            scene);
     return result;
 }
 

@@ -33,14 +33,14 @@ build.bat     Windows 一键构建脚本
 - `src/feature_rules.cpp`：维护内部地址、默认值和矩阵黑名单规则。
 - `src/file_io.cpp`：封装Windows文件读取、UTF-8导出和父目录解析。
 - `src/level_records.cpp`：读取开局植物、僵尸和场地物品记录。
-- `src/advanced_placement.cpp`：解析高级放置植物、僵尸和场地物品，并生成按波执行的开发者 Call。
+- `src/advanced_placement.cpp`：解析高级放置植物、僵尸、场地物品和物品，并生成按波执行的开发者 Call。
 - `src/advanced_zombie_defaults.cpp`：解析并匹配高级放置专用的默认僵尸属性基准。
 - `src/default_diy_data.cpp`：从程序资源中读取并保留默认 DIY 原始数据。
 - `src/default_zombie_properties.cpp`：从程序资源中加载默认僵尸属性文件。
 - `src/level_text.cpp`：读取关卡名称与开局提示原始字节。
 - `src/main.cpp`：负责程序入口、命令调度和 Win32 界面。
 - `src/app_config.cpp`：负责最近文件配置及开发者状态加密。
-- `src/advanced_placement_reader.cpp`：负责遍历和解析高级放置三类原始记录。
+- `src/advanced_placement_reader.cpp`：负责遍历和解析高级放置多类原始记录。
 - `src/parser_names.cpp`：解析植物、卡牌和地址名称。
 - `src/text_utils.cpp`：负责数值格式化与 GBK 文本解码。
 

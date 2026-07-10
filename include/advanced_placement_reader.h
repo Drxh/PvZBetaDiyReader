@@ -19,4 +19,8 @@ std::vector<AdvancedZombie> ReadAdvancedZombies(
 std::vector<AdvancedFieldObject> ReadAdvancedFieldObjects(
     const std::vector<std::uint8_t>& data);
 
+// 在同一区域读取高级放置物品记录。
+std::vector<AdvancedItem> ReadAdvancedItems(
+    const std::vector<std::uint8_t>& data);
+
 }  // namespace pvz
