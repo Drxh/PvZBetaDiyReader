@@ -24,4 +24,25 @@ std::int32_t RowFromCoordinates(
     return (y - 80) / 100;
 }
 
+// 高级放置默认横坐标公式：横 = 80 * 列 + 40。
+std::int32_t XFromColumn(std::int32_t column) {
+    return 80 * column + 40;
+}
+
+// 高级放置默认纵坐标公式；屋顶场景前五列存在斜坡偏移。
+std::int32_t YFromRowColumn(
+    std::uint32_t scene,
+    std::int32_t row,
+    std::int32_t column) {
+    if (scene == 2 || scene == 3) {
+        return 80 + 85 * row;
+    }
+    if (scene == 4 || scene == 5) {
+        return column <= 4
+            ? 170 + 85 * row - 20 * column
+            : 70 + 85 * row;
+    }
+    return 80 + 100 * row;
+}
+
 } // namespace pvz

@@ -12,6 +12,7 @@
 #include "parser_names.h"
 #include "text_utils.h"
 
+#include "advanced_plant_defaults.h"
 #include "advanced_zombie_defaults.h"
 namespace pvz {
 namespace {
@@ -120,9 +121,59 @@ std::wstring PlantName(std::uint32_t id) {
         : (L"未知植物ID " + NumberText(id));
 }
 
+// 高级隐藏植物的普通显示名；隐藏判定2直接按对应植物ID显示。
+std::wstring AdvancedPlantName(const AdvancedPlant& plant) {
+    const AdvancedPlant normalized = NormalizePlantPropertiesForDefault(plant);
+    if (normalized.hiddenFlag2 != 0) {
+        return PlantName(normalized.hiddenFlag2);
+    }
+    if (normalized.hiddenFlag1 != 0) {
+        switch (normalized.hiddenFlag1) {
+            case 1: return L"火豌豆";
+            case 2: return L"僵尸菇";
+            case 3: return L"小盆菇";
+            case 4: return L"冰叶草";
+            case 5: return L"反弹树桩";
+            case 6: return L"雪人头";
+            case 7: return L"留声机";
+            case 8: return L"窝窝瓜";
+            case 9: return L"魔术豆";
+            case 11: return L"双生樱桃";
+            case 12: return L"迷你樱桃";
+            case 13: return L"迷转豆";
+        }
+    }
+    if (normalized.hiddenFlag3 != 0) {
+        if (plant.plantId == 14) return L"黄金魅惑菇";
+        if (plant.plantId == 12) return L"反应菇";
+    }
+    return PlantName(normalized.plantId);
+}
+
+// 隐藏判定2拥有数值时可直接作为植物ID调用内部植物Call。
+std::uint32_t AdvancedPlantCallId(const AdvancedPlant& plant) {
+    const AdvancedPlant normalized = NormalizePlantPropertiesForDefault(plant);
+    return normalized.plantId;
+}
+
 // 高级放置的隐形字段中 0 和 1 都表示默认状态，只有其它值需要还原。
 bool IsInvisibleModified(std::uint8_t invisible) {
     return invisible != 0 && invisible != 1;
+}
+
+// 读取默认植物属性后判断字段是否需要展示或写回；无默认记录时沿用0/1默认规则。
+template <typename Member>
+bool PlantFieldChanged(
+    const AdvancedPlant& plant,
+    const AdvancedPlant* defaults,
+    Member member) {
+    const AdvancedPlant normalized = NormalizePlantPropertiesForDefault(plant);
+    if (defaults == nullptr) {
+        return normalized.*member != 0;
+    }
+    const AdvancedPlant normalizedDefault =
+        NormalizePlantPropertiesForDefault(*defaults);
+    return normalized.*member != normalizedDefault.*member;
 }
 
 // 根据罐子内容类型生成普通输出文本，只有 GridItemType=7 时该字段组才按罐子解释。
@@ -156,36 +207,53 @@ void AppendPlantProperties(
     std::wostringstream& output,
     const AdvancedPlant& plant) {
     std::vector<std::wstring> properties;
-    if (IsInvisibleModified(plant.invisible)) {
+    const AdvancedPlant* defaults = FindDefaultPlantProperties(plant);
+    if (defaults != nullptr && PlantPropertiesEqual(plant, *defaults)) return;
+    const AdvancedPlant normalized = NormalizePlantPropertiesForDefault(plant);
+    const auto changed = [&plant, defaults](auto member) {
+        return PlantFieldChanged(plant, defaults, member);
+    };
+    if (defaults == nullptr
+            ? IsInvisibleModified(normalized.invisible)
+            : changed(&AdvancedPlant::invisible)) {
         properties.emplace_back(
-            L"隐形判定:" + NumberText(plant.invisible));
+            L"隐形判定:" + NumberText(normalized.invisible));
     }
-    if (plant.invincible == 1) properties.emplace_back(L"无敌");
-    if (plant.reverse == 1) properties.emplace_back(L"反向");
-    if (plant.flattened != 0) {
+    if (changed(&AdvancedPlant::invincible) && normalized.invincible == 1) {
+        properties.emplace_back(L"无敌");
+    }
+    if (changed(&AdvancedPlant::reverse) && normalized.reverse == 1) {
+        properties.emplace_back(L"反向");
+    }
+    if (changed(&AdvancedPlant::flattened)) {
         properties.emplace_back(
-            plant.flattened == 2 ? L"战术压扁" : L"压扁");
+            normalized.flattened == 2 ? L"战术压扁" : L"压扁");
     }
-    if (plant.wsad == 1) properties.emplace_back(L"允许WSAD移动");
-    if (plant.protectedFlag == 1) properties.emplace_back(L"需要保护");
-    if (plant.bodyHp != 0) {
-        properties.emplace_back(L"本体血量:" + NumberText(plant.bodyHp));
+    if (changed(&AdvancedPlant::wsad) && normalized.wsad == 1) {
+        properties.emplace_back(L"允许WSAD移动");
     }
-    if (plant.propertyTimer != 0) {
+    if (changed(&AdvancedPlant::protectedFlag) &&
+        normalized.protectedFlag == 1) {
+        properties.emplace_back(L"需要保护");
+    }
+    if (changed(&AdvancedPlant::bodyHp)) {
+        properties.emplace_back(L"本体血量:" + NumberText(normalized.bodyHp));
+    }
+    if (changed(&AdvancedPlant::propertyTimer)) {
         properties.emplace_back(
-            L"属性倒计时:" + NumberText(plant.propertyTimer));
+            L"属性倒计时:" + NumberText(normalized.propertyTimer));
     }
-    if (plant.hiddenFlag3 != 0) {
+    if (changed(&AdvancedPlant::hiddenFlag3) && normalized.hiddenFlag3 != 0) {
         properties.emplace_back(
-            L"隐藏判定3:" + NumberText(plant.hiddenFlag3));
+            L"隐藏判定3:" + NumberText(normalized.hiddenFlag3));
     }
-    if (plant.hiddenFlag1 != 0) {
+    if (changed(&AdvancedPlant::hiddenFlag1) && normalized.hiddenFlag1 != 0) {
         properties.emplace_back(
-            L"隐藏判定1:" + NumberText(plant.hiddenFlag1));
+            L"隐藏判定1:" + NumberText(normalized.hiddenFlag1));
     }
-    if (plant.hiddenFlag2 != 0) {
+    if (changed(&AdvancedPlant::hiddenFlag2) && normalized.hiddenFlag2 != 0) {
         properties.emplace_back(
-            L"隐藏判定2:" + NumberText(plant.hiddenFlag2));
+            L"隐藏判定2:" + NumberText(normalized.hiddenFlag2));
     }
     if (properties.empty()) return;
     output << L" (";
@@ -292,29 +360,68 @@ std::wstring BuildNormalText(
     output << L"\r\n高级放置相关 :\r\n";
     for (const auto& [wave, unused] : waves) {
         output << L"第" << static_cast<std::uint32_t>(wave) << L"波 :\r\n";
-        // 同一波固定按植物、僵尸、场地物品的优先级显示。
+        std::vector<const AdvancedPlant*> wavePlants;
+        std::vector<const AdvancedZombie*> waveZombies;
+        std::vector<const AdvancedFieldObject*> waveObjects;
         for (const auto& plant : plants) {
-            if (plant.wave != wave) continue;
-            const std::int32_t column = ColumnFromX(plant.x);
-            const std::int32_t row =
-                RowFromCoordinates(scene, plant.x, plant.y);
-            output << row + 1 << L"行" << column + 1
-                   << L"列 放置:" << PlantName(plant.plantId);
-            AppendPlantProperties(output, plant);
-            output << L"\r\n";
+            if (plant.wave == wave) wavePlants.push_back(&plant);
         }
         for (const auto& zombie : zombies) {
-            if (zombie.wave != wave) continue;
-            const auto x = static_cast<std::int32_t>(std::lround(zombie.x));
-            const std::int32_t column = ColumnFromX(x);
-            output << zombie.row + 1 << L"行" << column + 1
-                   << L"列 放置:" << ZombieName(zombie.zombieId);
-            AppendZombieProperties(output, zombie);
+            if (zombie.wave == wave) waveZombies.push_back(&zombie);
+        }
+        for (const auto& object : objects) {
+            if (object.wave == wave) waveObjects.push_back(&object);
+        }
+        // 同一波内先保持植物、僵尸、场地物品优先级，再按行从低到高、列从低到高显示。
+        std::sort(
+            wavePlants.begin(),
+            wavePlants.end(),
+            [scene](const AdvancedPlant* left, const AdvancedPlant* right) {
+                const auto leftKey = std::make_pair(
+                    RowFromCoordinates(scene, left->x, left->y),
+                    ColumnFromX(left->x));
+                const auto rightKey = std::make_pair(
+                    RowFromCoordinates(scene, right->x, right->y),
+                    ColumnFromX(right->x));
+                return leftKey < rightKey;
+            });
+        std::sort(
+            waveZombies.begin(),
+            waveZombies.end(),
+            [](const AdvancedZombie* left, const AdvancedZombie* right) {
+                const auto leftX =
+                    static_cast<std::int32_t>(std::lround(left->x));
+                const auto rightX =
+                    static_cast<std::int32_t>(std::lround(right->x));
+                return std::make_pair(left->row, ColumnFromX(leftX)) <
+                       std::make_pair(right->row, ColumnFromX(rightX));
+            });
+        std::sort(
+            waveObjects.begin(),
+            waveObjects.end(),
+            [](const AdvancedFieldObject* left,
+               const AdvancedFieldObject* right) {
+                return std::make_pair(left->row, left->column) <
+                       std::make_pair(right->row, right->column);
+            });
+        for (const auto* plant : wavePlants) {
+            const std::int32_t column = ColumnFromX(plant->x);
+            const std::int32_t row =
+                RowFromCoordinates(scene, plant->x, plant->y);
+            output << row + 1 << L"行" << column + 1
+                   << L"列 放置:" << AdvancedPlantName(*plant);
+            AppendPlantProperties(output, *plant);
             output << L"\r\n";
         }
-        for (const auto& objectValue : objects) {
-            if (objectValue.wave != wave) continue;
-            const auto* object = &objectValue;
+        for (const auto* zombie : waveZombies) {
+            const auto x = static_cast<std::int32_t>(std::lround(zombie->x));
+            const std::int32_t column = ColumnFromX(x);
+            output << zombie->row + 1 << L"行" << column + 1
+                   << L"列 放置:" << ZombieName(zombie->zombieId);
+            AppendZombieProperties(output, *zombie);
+            output << L"\r\n";
+        }
+        for (const auto* object : waveObjects) {
             output << object->row + 1 << L"行" << object->column + 1 << L"列 放置:";
             const bool isForbidden =
                 object->objectType == 2 && object->forbiddenMarker == 1437;
@@ -749,72 +856,79 @@ std::wstring BuildFieldDeveloperText(
 }
 
 // 生成单条高级放置植物。严格保留内部植物 CALL 的参数顺序和保护方式。
-// 生成单条高级植物开发者汇编；默认属性不写入，反向判定始终按记录恢复。
+// 生成单条高级植物开发者汇编；默认属性和默认坐标均不写入，节省代码空间。
 void AppendAdvancedPlantCall(
     std::wostringstream& output,
     const AdvancedPlant& plant,
     std::uint32_t scene) {
     const std::int32_t column = ColumnFromX(plant.x);
     const std::int32_t row = RowFromCoordinates(scene, plant.x, plant.y);
+    const AdvancedPlant normalized = NormalizePlantPropertiesForDefault(plant);
+    const AdvancedPlant* defaults = FindDefaultPlantProperties(plant);
+    const auto changed = [&plant, defaults](auto member) {
+        return PlantFieldChanged(plant, defaults, member);
+    };
     output << L"pushad\r\n";
     output << L"push #-1 //是否为模仿者[该段默认]\r\n";
-    output << L"push #" << plant.plantId << L" //植物类型\r\n";
+    output << L"push #" << AdvancedPlantCallId(plant) << L" //植物类型\r\n";
     output << L"mov eax,#" << row << L" //行\r\n";
     output << L"push #" << column << L" //列\r\n";
     output << L"mov ecx,[006A9EC0] //请勿修改该段\r\n";
     output << L"mov ecx,[ecx+768] //请勿修改该段\r\n";
     output << L"push ecx //请勿修改该段\r\n";
     output << L"call 0040D120\r\n";
-    output << L"mov dword ptr [eax+08],#" << plant.x << L" //X坐标\r\n";
-    output << L"mov dword ptr [eax+0C],#" << plant.y << L" //Y坐标\r\n";
-    if (IsInvisibleModified(plant.invisible)) {
+    if (!PlantCoordinateMatchesCallDefault(plant, scene)) {
+        output << L"mov dword ptr [eax+08],#" << plant.x << L" //X坐标\r\n";
+        output << L"mov dword ptr [eax+0C],#" << plant.y << L" //Y坐标\r\n";
+    }
+    if (defaults == nullptr
+            ? IsInvisibleModified(normalized.invisible)
+            : changed(&AdvancedPlant::invisible)) {
         output << L"mov byte ptr [eax+18],#"
-               << static_cast<std::uint32_t>(plant.invisible)
+               << static_cast<std::uint32_t>(normalized.invisible)
                << L" //隐形判定\r\n";
     }
-    if (plant.invincible != 0) {
+    if (changed(&AdvancedPlant::invincible)) {
         output << L"mov byte ptr [eax+154],#"
-               << static_cast<std::uint32_t>(plant.invincible)
+               << static_cast<std::uint32_t>(normalized.invincible)
                << L" //无敌判定\r\n";
     }
-    output << L"mov byte ptr [eax+150],#"
-           << static_cast<std::uint32_t>(plant.reverse)
-           << L" //反向判定\r\n";
-    if (plant.flattened != 0) {
+    if (changed(&AdvancedPlant::reverse)) {
+        output << L"mov byte ptr [eax+150],#"
+               << static_cast<std::uint32_t>(normalized.reverse)
+               << L" //反向判定\r\n";
+    }
+    if (changed(&AdvancedPlant::flattened)) {
         output << L"mov byte ptr [eax+142],#"
-               << static_cast<std::uint32_t>(plant.flattened)
+               << static_cast<std::uint32_t>(normalized.flattened)
                << L" //压扁判定\r\n";
     }
-    if (plant.wsad != 0) {
+    if (changed(&AdvancedPlant::wsad)) {
         output << L"mov byte ptr [eax+155],#"
-               << static_cast<std::uint32_t>(plant.wsad)
+               << static_cast<std::uint32_t>(normalized.wsad)
                << L" //WSAD判定\r\n";
     }
-    if (plant.protectedFlag != 0) {
+    if (changed(&AdvancedPlant::protectedFlag)) {
         output << L"mov byte ptr [eax+153],#"
-               << static_cast<std::uint32_t>(plant.protectedFlag)
+               << static_cast<std::uint32_t>(normalized.protectedFlag)
                << L" //保护判定\r\n";
     }
-    if (plant.bodyHp != 0) {
-        output << L"mov dword ptr [eax+40],#" << plant.bodyHp
+    if (changed(&AdvancedPlant::bodyHp)) {
+        output << L"mov dword ptr [eax+40],#" << normalized.bodyHp
                << L" //本体血量\r\n";
     }
-    if (plant.propertyTimer != 0) {
-        output << L"mov dword ptr [eax+5C],#" << plant.propertyTimer
+    if (changed(&AdvancedPlant::propertyTimer)) {
+        output << L"mov dword ptr [eax+5C],#" << normalized.propertyTimer
                << L" //属性倒计时\r\n";
     }
-    if (plant.hiddenFlag3 != 0) {
+    if (normalized.hiddenFlag3 != 0) {
         output << L"mov byte ptr [eax+160],#"
-               << static_cast<std::uint32_t>(plant.hiddenFlag3)
+               << static_cast<std::uint32_t>(normalized.hiddenFlag3)
                << L" //隐藏判定3\r\n";
     }
-    if (plant.hiddenFlag1 != 0) {
-        output << L"mov dword ptr [eax+D8],#" << plant.hiddenFlag1
+    if (normalized.hiddenFlag1 != 0) {
+        output << L"mov dword ptr [eax+D8],#" << normalized.hiddenFlag1
                << L" //隐藏判定1\r\n";
-    }
-    if (plant.hiddenFlag2 != 0) {
-        output << L"mov dword ptr [eax+100],#" << plant.hiddenFlag2
-               << L" //隐藏判定2\r\n";
     }
     output << L"popad\r\n";
 }
@@ -941,8 +1055,8 @@ void AppendAdvancedZombieCall(
 
 // 多条植物共用一次内部植物 CALL。
 // 记录采用“核心字段 + 可变修改表”：
-// - 核心字段保留波数、类型、行列、反向、X/Y，这些是生成植物和复原位置必须写入的值。
-// - 其它属性仅在非 0 时加入修改表，避免把默认值 0 重复写入目标对象。
+// - 核心字段仅保留波数、类型、行列、修改数量。
+// - 反向、X/Y 和其它属性仅在不同于默认属性或默认坐标时加入修改表。
 // - 修改表用目标偏移 + 值保存，运行时通过 [eax+ebx] 写入刚生成的植物指针。
 void AppendCompactPlantDispatcher(
     std::wostringstream& output,
@@ -959,7 +1073,7 @@ void AppendCompactPlantDispatcher(
     output << L"jne AdvancedPlantCallNext\r\n";
     output << L"// 生成一株高级放置植物\r\npushad\r\n";
     output << L"mov edi,esi //保存当前记录指针\r\n";
-    output << L"// 植物记录格式：wave,id,row,column,reverse,byteCount,dwordCount,x,y,mods...\r\n";
+    output << L"// 植物记录格式：wave,id,row,column,byteCount,dwordCount,mods...\r\n";
     output << L"push #-1 //是否为模仿者[该段默认]\r\n";
     output << L"movzx eax,byte ptr [edi+1]\r\npush eax //植物类型\r\n";
     output << L"movzx eax,byte ptr [edi+2] //行\r\n";
@@ -968,11 +1082,8 @@ void AppendCompactPlantDispatcher(
     output << L"mov ecx,[ecx+768] //请勿修改该段\r\n";
     output << L"push ecx //请勿修改该段\r\n";
     output << L"call 0040D120\r\n";
-    output << L"mov ecx,[edi+07]\r\nmov [eax+08],ecx //X坐标\r\n";
-    output << L"mov ecx,[edi+0B]\r\nmov [eax+0C],ecx //Y坐标\r\n";
-    output << L"mov cl,[edi+04]\r\nmov [eax+150],cl //反向判定\r\n";
-    output << L"lea ecx,[edi+0F] //byte修改表起点，单项=WORD偏移+BYTE值\r\n";
-    output << L"movzx ebp,byte ptr [edi+05] //byte修改数量\r\n";
+    output << L"lea ecx,[edi+06] //byte修改表起点，单项=WORD偏移+BYTE值\r\n";
+    output << L"movzx ebp,byte ptr [edi+04] //byte修改数量\r\n";
     output << L"AdvancedPlantByteModifyLoop:\r\n";
     output << L"test ebp,ebp\r\nje AdvancedPlantDwordModifyBegin\r\n";
     output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
@@ -983,7 +1094,7 @@ void AppendCompactPlantDispatcher(
     output << L"jmp AdvancedPlantByteModifyLoop\r\n";
     output << L"AdvancedPlantDwordModifyBegin:\r\n";
     output << L"// dword修改表紧跟在byte修改表后，单项=WORD偏移+DWORD值\r\n";
-    output << L"movzx ebp,byte ptr [edi+06] //dword修改数量\r\n";
+    output << L"movzx ebp,byte ptr [edi+05] //dword修改数量\r\n";
     output << L"AdvancedPlantDwordModifyLoop:\r\n";
     output << L"test ebp,ebp\r\nje AdvancedPlantRecordDone\r\n";
     output << L"movzx ebx,word ptr [ecx] //目标偏移\r\n";
@@ -994,12 +1105,12 @@ void AppendCompactPlantDispatcher(
     output << L"jmp AdvancedPlantDwordModifyLoop\r\n";
     output << L"AdvancedPlantRecordDone:\r\npopad\r\n";
     output << L"AdvancedPlantCallNext:\r\n";
-    output << L"movzx eax,byte ptr [esi+05]\r\n";
+    output << L"movzx eax,byte ptr [esi+04]\r\n";
     output << L"lea eax,[eax+eax*2] //byte修改表长度=count*3\r\n";
-    output << L"movzx ecx,byte ptr [esi+06]\r\n";
+    output << L"movzx ecx,byte ptr [esi+05]\r\n";
     output << L"lea ecx,[ecx+ecx*2]\r\n";
     output << L"lea ecx,[ecx+ecx] //dword修改表长度=count*6\r\n";
-    output << L"add esi,0F\r\nadd esi,eax\r\nadd esi,ecx\r\n";
+    output << L"add esi,06\r\nadd esi,eax\r\nadd esi,ecx\r\n";
     output << L"jmp AdvancedPlantCallLoop\r\n";
     output << L"AdvancedPlantCallDone:\r\npopad\r\nret\r\n";
 
@@ -1008,50 +1119,62 @@ void AppendCompactPlantDispatcher(
         const std::int32_t column = ColumnFromX(plant.x);
         const std::int32_t row =
             RowFromCoordinates(scene, plant.x, plant.y);
-        // 除类型、位置和反向外，植物默认属性不写入修改表。
+        // 除类型和行列外，植物默认属性和默认坐标均不写入修改表。
         std::vector<std::uint8_t> byteModifiers;
         std::vector<std::uint8_t> dwordModifiers;
-        if (IsInvisibleModified(plant.invisible)) {
-            AppendByteModifier(byteModifiers, 0x18, plant.invisible);
+        const AdvancedPlant normalized =
+            NormalizePlantPropertiesForDefault(plant);
+        const AdvancedPlant* defaults = FindDefaultPlantProperties(plant);
+        const auto changed = [&plant, defaults](auto member) {
+            return PlantFieldChanged(plant, defaults, member);
+        };
+        if (defaults == nullptr
+                ? IsInvisibleModified(normalized.invisible)
+                : changed(&AdvancedPlant::invisible)) {
+            AppendByteModifier(byteModifiers, 0x18, normalized.invisible);
         }
-        if (plant.invincible != 0) {
-            AppendByteModifier(byteModifiers, 0x154, plant.invincible);
+        if (changed(&AdvancedPlant::invincible)) {
+            AppendByteModifier(byteModifiers, 0x154, normalized.invincible);
         }
-        if (plant.flattened != 0) {
-            AppendByteModifier(byteModifiers, 0x142, plant.flattened);
+        if (changed(&AdvancedPlant::reverse)) {
+            AppendByteModifier(byteModifiers, 0x150, normalized.reverse);
         }
-        if (plant.wsad != 0) {
-            AppendByteModifier(byteModifiers, 0x155, plant.wsad);
+        if (changed(&AdvancedPlant::flattened)) {
+            AppendByteModifier(byteModifiers, 0x142, normalized.flattened);
         }
-        if (plant.protectedFlag != 0) {
-            AppendByteModifier(byteModifiers, 0x153, plant.protectedFlag);
+        if (changed(&AdvancedPlant::wsad)) {
+            AppendByteModifier(byteModifiers, 0x155, normalized.wsad);
         }
-        if (plant.hiddenFlag3 != 0) {
-            AppendByteModifier(byteModifiers, 0x160, plant.hiddenFlag3);
+        if (changed(&AdvancedPlant::protectedFlag)) {
+            AppendByteModifier(byteModifiers, 0x153, normalized.protectedFlag);
         }
-        if (plant.bodyHp != 0) {
-            AppendDwordModifier(dwordModifiers, 0x40, plant.bodyHp);
+        if (normalized.hiddenFlag3 != 0) {
+            AppendByteModifier(byteModifiers, 0x160, normalized.hiddenFlag3);
         }
-        if (plant.propertyTimer != 0) {
-            AppendDwordModifier(dwordModifiers, 0x5C, plant.propertyTimer);
+        if (!PlantCoordinateMatchesCallDefault(plant, scene)) {
+            AppendDwordModifier(
+                dwordModifiers, 0x08, static_cast<std::uint32_t>(plant.x));
+            AppendDwordModifier(
+                dwordModifiers, 0x0C, static_cast<std::uint32_t>(plant.y));
         }
-        if (plant.hiddenFlag1 != 0) {
-            AppendDwordModifier(dwordModifiers, 0xD8, plant.hiddenFlag1);
+        if (changed(&AdvancedPlant::bodyHp)) {
+            AppendDwordModifier(dwordModifiers, 0x40, normalized.bodyHp);
         }
-        if (plant.hiddenFlag2 != 0) {
-            AppendDwordModifier(dwordModifiers, 0x100, plant.hiddenFlag2);
+        if (changed(&AdvancedPlant::propertyTimer)) {
+            AppendDwordModifier(
+                dwordModifiers, 0x5C, normalized.propertyTimer);
+        }
+        if (normalized.hiddenFlag1 != 0) {
+            AppendDwordModifier(dwordModifiers, 0xD8, normalized.hiddenFlag1);
         }
         std::vector<std::uint8_t> record = {
             plant.wave,
-            static_cast<std::uint8_t>(plant.plantId),
+            static_cast<std::uint8_t>(AdvancedPlantCallId(plant)),
             static_cast<std::uint8_t>(row),
             static_cast<std::uint8_t>(column),
-            plant.reverse,
             static_cast<std::uint8_t>(byteModifiers.size() / 3),
             static_cast<std::uint8_t>(dwordModifiers.size() / 6),
         };
-        AppendDwordBytes(record, static_cast<std::uint32_t>(plant.x));
-        AppendDwordBytes(record, static_cast<std::uint32_t>(plant.y));
         record.insert(record.end(), byteModifiers.begin(), byteModifiers.end());
         record.insert(
             record.end(), dwordModifiers.begin(), dwordModifiers.end());
@@ -1059,7 +1182,7 @@ void AppendCompactPlantDispatcher(
             output,
             record,
             L"第" + NumberText(plant.wave) + L"波 " +
-                PlantName(plant.plantId));
+                AdvancedPlantName(plant));
     }
     output << L"AdvancedPlantCallDataEnd:\r\n";
 }
@@ -1243,7 +1366,7 @@ std::wstring BuildPlantDeveloperText(
                << L"\r\njne AdvancedPlantNextWave" << waveIndex << L"\r\n";
         // 同波只比较一次波数，随后连续生成该波全部植物，减少重复判断代码。
         for (const auto* plant : wavePlants) {
-            output << L"// 生成高级放置植物：" << PlantName(plant->plantId)
+            output << L"// 生成高级放置植物：" << AdvancedPlantName(*plant)
                    << L"\r\n";
             AppendAdvancedPlantCall(output, *plant, scene);
         }
