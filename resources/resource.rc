@@ -13,7 +13,7 @@ FONT 9, "Microsoft YaHei UI"
 BEGIN
     CONTROL IDI_APP_ICON, IDC_ABOUT_ICON, "STATIC",
             SS_ICON | SS_CENTERIMAGE | WS_CHILD | WS_VISIBLE, 92, 10, 36, 36
-    LTEXT "β版DIY文件读取器\r\n版本：v1.0\r\n\r\n项目开发：Dr_xh\r\n协作开发：Codex",
+    LTEXT "β版DIY文件读取器\r\n版本：v1.02\r\n\r\n项目开发：Dr_xh\r\n协作开发：Codex",
           IDC_ABOUT_TEXT, 10, 52, 200, 57, SS_CENTER
     DEFPUSHBUTTON "确定", IDOK, 82, 116, 56, 17
 END

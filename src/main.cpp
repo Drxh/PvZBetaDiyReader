@@ -36,7 +36,7 @@ using pvz::SaveUtf8;
 
 constexpr wchar_t kWindowClass[] = L"DiyMatrixGeneratorWindow";
 constexpr wchar_t kWindowTitle[] = L"β版DIY文件读取器";
-constexpr wchar_t kVersion[] = L"v1.0";
+constexpr wchar_t kVersion[] = L"v1.02";
 constexpr int kOpenButton = 1001;
 constexpr int kExportButton = 1002;
 constexpr int kResultEdit = 1003;
