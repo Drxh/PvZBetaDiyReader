@@ -252,7 +252,7 @@ inline constexpr AddressName kDiyAddresses[] = {
     {0x00700A8C, L"单一出怪(海海海)", false},
     {0x00700A90, L"铲除植物才计算铲子CD", false},
     {0x00700A94, L"关闭选卡警告", false},
-    {0x00700A98, L"依次种植(计数次数)", false},
+    {0x00700A98, L"依次种植(计数次数)", true},
     {0x00700A9C, L"卡槽锁冷却", true},
     {0x00700AA0, L"卡槽锁阳光花费", true},
     {0x00700AA4, L"nuzlock模式", false},

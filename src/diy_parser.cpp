@@ -307,7 +307,12 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     for (const auto& item : kDiyAddresses) {
         std::size_t fileOffset = 0;
         bool mapped = false;
-        if (item.address >= 0x700200 && item.address < 0x701000) {
+        if (item.address >= 0x7B4000 && item.address < 0x7B4500) {
+            // 文件 0x0000~0x04FF 映射到关卡附加状态块 0x7B4000~0x7B44FF。
+            // 该段含黄油爆米花、击弹、谁笑到最后等基础关卡功能，不能漏扫。
+            fileOffset = item.address - 0x7B4000;
+            mapped = true;
+        } else if (item.address >= 0x700000 && item.address < 0x701000) {
             // 文件 0x0500~0x14FF 映射到 0x700000~0x700FFF。
             fileOffset = 0x500 + (item.address - 0x700000);
             mapped = true;
