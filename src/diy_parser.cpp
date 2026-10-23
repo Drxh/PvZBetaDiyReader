@@ -896,6 +896,9 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         output << L"db #" << TwoDigitNumber(scene) << L" //场景\r\n";
         output << L"db #" << TwoDigitNumber(totalWaves) << L" //波数\r\n";
         output << L"db #" << TwoDigitNumber(difficulty) << L" //关卡名称颜色\r\n";
+        // 提示文本指针由初始化代码按需写入；矩阵必须保留该字段的零值占位。
+        output << L"810016+40* ZID:  //提示文本地址（无提示就是0）\r\n";
+        output << L"dd 00000000\r\n";
         output << L"81001D+40*ZID:// 出怪列表\r\n";
         for (std::size_t zombieId = 0; zombieId < zombieSpawnFlags.size(); ++zombieId) {
             output << (zombieSpawnFlags[zombieId] ? L"db 01" : L"db 00")
@@ -930,13 +933,9 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
 
         if (modifiedRowSpawnTypeCount != 0) {
-            output << L"// 设置每行出怪类型：主动读取关卡对象指针并检查两层空指针\r\n";
+            output << L"// 设置每行出怪类型：初始化阶段可直接取得关卡对象指针\r\n";
             output << L"mov eax,[006A9EC0]\r\n";
-            output << L"test eax,eax\r\n";
-            output << L"je short InitLevelRowSpawnTypeDone\r\n";
             output << L"mov eax,[eax+768]\r\n";
-            output << L"test eax,eax\r\n";
-            output << L"je short InitLevelRowSpawnTypeDone\r\n";
             for (std::size_t row = 0; row < rowSpawnTypes.size(); ++row) {
                 const std::uint8_t fileType = rowSpawnTypes[row];
                 if (fileType == 0 || fileType > 3) {
@@ -955,7 +954,6 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                 }
                 output << L"\r\n";
             }
-            output << L"InitLevelRowSpawnTypeDone:\r\n";
         }
 
         if (!fieldObjects.empty()) {
