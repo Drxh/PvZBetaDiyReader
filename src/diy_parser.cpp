@@ -761,6 +761,28 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
         output << L"dd 00000000\r\ndd 00000000\r\n";
 
+        // Ban 卡与卡片阳光/冷却表属于全局特性配置，固定置于整体控制块之前。
+        output << L"\r\nBanCardId://ban卡表\r\n";
+        for (const std::uint32_t id : developerBanCardIds) {
+            if (id == 0) {
+                output << L"dd #-1\r\n";
+            } else {
+                output << L"dd #" << id << L"\r\n";
+            }
+        }
+        output << L"dd 00000000\r\n";
+
+        if (!seedCardValues.empty()) {
+            output << L"\r\n//卡片阳光冷却表\r\n";
+            output << L"SeedCardValue:\r\n";
+            for (const auto& item : seedCardValues) {
+                output << L"dd #" << item.id << L"\r\n";
+                output << L"dd #" << item.sun << L"\r\n";
+                output << L"dd #" << item.cooldown << L"\r\n";
+            }
+            output << L"dd FFFFFFFF\r\n";
+        }
+
         output << L"\r\n//整体特性控制\r\n";
         output << L"8E0700 + 23 * NEXTID:\r\n";
         output << (bgm == 0 ? L"db #-1" : (L"db #" + NumberText(bgm)))
@@ -808,27 +830,6 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
                 } else {
                     output << L"dd #" << card.weight << L"\r\n";
                 }
-            }
-            output << L"dd FFFFFFFF\r\n";
-        }
-
-        output << L"\r\nBanCardId://ban卡表\r\n";
-        for (const std::uint32_t id : developerBanCardIds) {
-            if (id == 0) {
-                output << L"dd #-1\r\n";
-            } else {
-                output << L"dd #" << id << L"\r\n";
-            }
-        }
-        output << L"dd 00000000\r\n";
-
-        if (!seedCardValues.empty()) {
-            output << L"\r\n//卡片阳光冷却表\r\n";
-            output << L"SeedCardValue:\r\n";
-            for (const auto& item : seedCardValues) {
-                output << L"dd #" << item.id << L"\r\n";
-                output << L"dd #" << item.sun << L"\r\n";
-                output << L"dd #" << item.cooldown << L"\r\n";
             }
             output << L"dd FFFFFFFF\r\n";
         }
