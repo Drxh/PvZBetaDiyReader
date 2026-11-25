@@ -16,7 +16,8 @@ CE/汇编开发使用的矩阵。
 - 开发者矩阵固定保留 `810016+40*ZID` 的提示文本地址占位，空提示写入 `00000000`。
 - 开发者矩阵将 Ban 卡与卡片阳光/冷却表置于整体特性控制块之前，便于直接粘贴使用。
 
-详细二进制结构参见 [DIY_FILE_MAPPING.md](docs/DIY_FILE_MAPPING.md)。
+详细二进制结构参见 [DIY_FILE_MAPPING.md](docs/DIY_FILE_MAPPING.md)，跨工具共用的读取结果展示规则参见
+[DIY_READ_RULES.md](docs/DIY_READ_RULES.md)。
 
 ## 工程结构
 
