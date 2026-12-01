@@ -17,7 +17,8 @@ CE/汇编开发使用的矩阵。
 - 开发者矩阵将 Ban 卡与卡片阳光/冷却表置于整体特性控制块之前，便于直接粘贴使用。
 
 详细二进制结构参见 [DIY_FILE_MAPPING.md](docs/DIY_FILE_MAPPING.md)，跨工具共用的读取结果展示规则参见
-[DIY_READ_RULES.md](docs/DIY_READ_RULES.md)。
+[DIY_READ_RULES.md](docs/DIY_READ_RULES.md)，网页端特性分类与编辑数据模型参见
+[DIY_FEATURE_CATALOG.md](docs/DIY_FEATURE_CATALOG.md)。
 
 ## 工程结构
 

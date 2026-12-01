@@ -7,6 +7,9 @@
 本规范以当前 `src/diy_parser.cpp`、`src/advanced_placement.cpp`、
 `src/level_records.cpp` 和 `src/parser_names.cpp` 的行为为准。修改输出前应同步修改本文。
 
+涉及网页编辑器的特性分类、数据类型和复合参数，另见
+[DIY_FEATURE_CATALOG.md](DIY_FEATURE_CATALOG.md)。本文仍只定义读取结果如何展示。
+
 ## 1. 通用显示原则
 
 - 普通模式只输出面向用户的中文说明：不显示地址、`db`、`dd`、汇编标签或“开发者模式添加”项。
