@@ -259,12 +259,12 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         };
     if (shouldOptimizeBanCategory(60, 92)) {
         optimizedBanFeatures.emplace_back(
-            0x7003F4, L"(开发者模式添加)ban僵尸卡");
+            0x7003F4, L"ban僵尸卡");
         removeBanCardRange(60, 92);
     }
     if (shouldOptimizeBanCategory(93, 155)) {
         optimizedBanFeatures.emplace_back(
-            0x7003F8, L"(开发者模式添加)ban礼盒卡");
+            0x7003F8, L"ban礼盒卡");
         removeBanCardRange(93, 155);
     }
 
@@ -340,7 +340,7 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
         }
     }
     for (const auto& item : optimizedBanFeatures) {
-        // 插件优化项只在开发者输出可见，并与 DIY 原本已经开启的同地址功能去重。
+        // Ban 卡类别达到压缩阈值时，普通和开发者输出都按对应开关显示，并与原始开关去重。
         const bool alreadyEnabled = std::any_of(
             enabled.begin(), enabled.end(),
             [&item](const auto& enabledItem) {
@@ -350,6 +350,47 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
             enabled.push_back(item);
         }
     }
+
+    // 事件已开启而触发波为 0 时，0 仍具有“沿用 7-x 使用波数”的明确语义。
+    // 将它补入数值列表，避免普通输出只显示事件开关而遗漏这个重要说明。
+    const auto appendEventTriggerWhenEnabled =
+        [&data, &values](
+            std::uint32_t featureAddress,
+            std::uint32_t triggerAddress,
+            const wchar_t* description) {
+            const std::size_t featureOffset =
+                0x500 + (featureAddress - 0x700000);
+            if (ReadDword(data, featureOffset) != 1) {
+                return;
+            }
+            const bool alreadyListed = std::any_of(
+                values.begin(), values.end(),
+                [triggerAddress](const ValueItem& item) {
+                    return item.address == triggerAddress;
+                });
+            if (alreadyListed) {
+                return;
+            }
+            const std::size_t triggerOffset =
+                0x500 + (triggerAddress - 0x700000);
+            values.push_back({
+                triggerAddress,
+                ReadDword(data, triggerOffset),
+                description
+            });
+        };
+    appendEventTriggerWhenEnabled(
+        0x700360, 0x700A58,
+        L"吹风事件触发波（0=7-x使用的波数；大于1=指定触发波）");
+    appendEventTriggerWhenEnabled(
+        0x700364, 0x700A5C,
+        L"灭阳事件触发波（0=7-x使用的波数；大于1=指定触发波）");
+    appendEventTriggerWhenEnabled(
+        0x700368, 0x700A60,
+        L"速战事件触发波（0=7-x使用的波数；大于1=指定触发波）");
+    appendEventTriggerWhenEnabled(
+        0x70038C, 0x700A64,
+        L"突袭事件触发波（0=7-x使用的波数；大于1=指定触发波）");
 
     // 读取植物自定义血量、消失时间和更新速度三个扩展数组。
     // 文件 0xF000 起依次映射自定义血量、消失时间和更新速度。
@@ -685,20 +726,9 @@ std::wstring BuildOutput(const std::vector<std::uint8_t>& data, bool includeMatr
     }
 
     output << L"\r\n";
-    const auto isDeveloperAddedFeature =
-        [](const std::wstring& description) {
-            return description.rfind(L"(开发者模式添加)", 0) == 0;
-        };
-    const auto visibleEnabledCount = static_cast<std::size_t>(std::count_if(
-        enabled.begin(), enabled.end(),
-        [includeMatrix, &isDeveloperAddedFeature](const auto& item) {
-            return includeMatrix || !isDeveloperAddedFeature(item.second);
-        }));
+    const std::size_t visibleEnabledCount = enabled.size();
     output << L"开启的功能（" << visibleEnabledCount << L"项）\r\n";
     for (const auto& item : enabled) {
-        if (!includeMatrix && isDeveloperAddedFeature(item.second)) {
-            continue;
-        }
         output << item.second;
         if (includeMatrix) {
             output << L"  [0x" << HexAddress(item.first) << L"]";
